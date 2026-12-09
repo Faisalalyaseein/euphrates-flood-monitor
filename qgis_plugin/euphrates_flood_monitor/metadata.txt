@@ -1,0 +1,14 @@
+[general]
+name=Euphrates Flood Monitor
+qgisMinimumVersion=3.34
+description=Flood change along a river from Sentinel-2: newly inundated area per 10 km section (Processing tool).
+about=Compares a baseline period with a flood-event period along a river (the Euphrates in Iraq: two points on the river or a rectangle drawn over it) and measures newly inundated surface-water area with Sentinel-2 from the Microsoft Planetary Computer. Thin wrapper over the shared analysis engine. Surface-water extent only; no depth or discharge. Needs internet access and the engine folder (see README.md).
+version=1.0.0
+author=Faisal Alaa
+email=
+tracker=https://github.com/Faisalalyaseein/euphrates-flood-monitor/issues
+repository=https://github.com/Faisalalyaseein/euphrates-flood-monitor
+tags=flood,sentinel-2,water,processing,euphrates
+hasProcessingProvider=yes
+experimental=True
+deprecated=False
