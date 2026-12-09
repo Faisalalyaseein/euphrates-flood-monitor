@@ -28,7 +28,9 @@ Write-Host "Engine folder recorded as: $root"
 if (-not (Test-Path (Join-Path $root "deps\pystac_client"))) {
   Write-Host "Installing the extra Python packages (needs internet)..."
   $req = Join-Path $root "requirements.txt"
+  $oldEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"      # pip writes warnings to stderr; they must not stop the installer
   & "$($py.FullName)\python.exe" -m pip install --quiet --target (Join-Path $root "deps") -r $req 2>&1 | Select-Object -Last 3 | ForEach-Object { Write-Host "  $_" }
+  $ErrorActionPreference = $oldEap
   if (-not (Test-Path (Join-Path $root "deps\pystac_client"))) {
     Write-Host "Could not install them. Download RiverFlood_Tool_<date>.zip from the Releases page instead: it already contains them." -ForegroundColor Yellow
   }

@@ -2,8 +2,8 @@
 
   python scripts\\make_public_repo.py [destination]      default: ..\\_github\\euphrates-flood-monitor
 
-No partner data, no outputs, no cache, no Python packages (the release zip carries those), no Word guides (logos, work e-mail).
-The destination is deleted and rebuilt each time.
+No partner data, no outputs, no cache, no Python packages (the release zip carries those). docs/release holds the Arabic guide, diagram and a sample report (the guide and diagram carry partner logos and a work e-mail: check before making the repository public).
+The destination (except its .git folder) is emptied and rebuilt each time.
 """
 import os
 import shutil
@@ -13,16 +13,28 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 dest = Path(sys.argv[1]) if len(sys.argv) > 1 else root.parent / "_github" / "euphrates-flood-monitor"
 
-DIRS = ["engine", "qgis_plugin", "tests", "styles"]
+DIRS = ["engine", "qgis_plugin", "tests", "styles", "docs/release"]
 FILES = ["README.md", "LICENSE", "NOTICE.md", "requirements.txt", "Install_Tool.bat", "pytest.ini", "Start_Euphrates_Flood.qgz",
          "data/euphrates_osm.gpkg", "data/euphrates_iraq_route.gpkg",
          "scripts/install_qgis_plugin.ps1", "scripts/run_qgis_python.ps1", "scripts/build_reference.py", "scripts/make_start_project.py",
          "scripts/make_package.py", "scripts/make_public_repo.py"]
 SKIP = {"__pycache__", ".pytest_cache"}
 
-if dest.exists():
-    shutil.rmtree(dest)
-dest.mkdir(parents=True)
+def _rm(path):
+    import stat
+    os.chmod(path, stat.S_IWRITE)
+    os.remove(path)
+
+
+if dest.exists():                       # keep .git (the history of the published repository); replace everything else
+    for item in dest.iterdir():
+        if item.name == ".git":
+            continue
+        if item.is_dir():
+            shutil.rmtree(item, onexc=lambda f, p, e: (_rm(p)))
+        else:
+            item.unlink()
+dest.mkdir(parents=True, exist_ok=True)
 for d in DIRS:
     for dp, dirs, files in os.walk(root / d):
         dirs[:] = [x for x in dirs if x not in SKIP]

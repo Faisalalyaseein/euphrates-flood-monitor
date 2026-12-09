@@ -41,6 +41,13 @@ internet access while running (no account or key), and about 2 GB of free disk s
 A stretch of any length is allowed. A stretch longer than 40 km is analysed in parts of 40 km and merged into one report; the tool shows the length and the expected time and asks before it starts.
 Field names are in English with an Arabic line under each, and there is an Arabic hint on each field.
 
+## Guide and sample (Arabic)
+
+- [`docs/release/User_Guide_AR_v4.docx`](docs/release/User_Guide_AR_v4.docx): the user guide for non-specialists (install, the steps, reading the results, accuracy, problems and fixes).
+- [`docs/release/Diagram_Inputs_Processing_Outputs_AR.pdf`](docs/release/Diagram_Inputs_Processing_Outputs_AR.pdf): one page showing the inputs, the processing and the outputs.
+- [`docs/release/Sample_Report_AR.pdf`](docs/release/Sample_Report_AR.pdf): a real two-page report the tool produced (a 30 km stretch near Haditha, 10 to 20 October 2026), so you can see the result before installing.
+- `Start_Euphrates_Flood.qgz`: the ready start project (river, basemap, town bookmarks).
+
 ## How it works
 
 Inputs (area, dates) → find and read the clearest Sentinel-2 images, mask clouds → classify water, remove false water (high ground, built-up land, patches not connected to the river and more than 100 m from its water) →

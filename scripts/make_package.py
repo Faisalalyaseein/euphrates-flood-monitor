@@ -3,8 +3,8 @@
   run_qgis_python.ps1 scripts\\make_package.py [YYYY-MM-DD]
 
 Writes to ..\\_send:
-  RiverFlood_Tool_<date>.zip        the tool (engine, QGIS plugin, bundled river data, Python packages, installer, README). Safe to publish:
-                                    it holds no partner data. This is the file for the GitHub release.
+  RiverFlood_Tool_<date>.zip        the tool (engine, QGIS plugin, bundled river data, Python packages, installer, README). Holds no partner data, but docs/release has the guide and diagram
+                                    (partner logos, work e-mail). This is the file for the GitHub release.
   RiverFlood_Reference_<date>.zip   the stored August water of the whole river (only if the reference build has finished). Unzip into the tool folder.
   RiverFlood_HandoverDocs_<date>.zip  the Arabic guide and the diagram. Not for the public release: they carry partner logos and a work e-mail.
 """
@@ -20,7 +20,7 @@ out_dir = root.parent / "_send"
 out_dir.mkdir(exist_ok=True)
 TOP = "RiverFlood_Tool"
 
-INCLUDE_DIRS = ["engine", "qgis_plugin", "deps", "tests", "styles"]
+INCLUDE_DIRS = ["engine", "qgis_plugin", "deps", "tests", "styles", "docs/release"]
 INCLUDE_FILES = ["README.md", "LICENSE", "NOTICE.md", "requirements.txt", "Install_Tool.bat", "pytest.ini", "Start_Euphrates_Flood.qgz",
                  "data/euphrates_osm.gpkg", "data/euphrates_iraq_route.gpkg",
                  "scripts/install_qgis_plugin.ps1", "scripts/run_qgis_python.ps1", "scripts/build_reference.py", "scripts/make_start_project.py"]
