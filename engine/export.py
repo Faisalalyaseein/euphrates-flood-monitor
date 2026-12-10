@@ -22,7 +22,7 @@ import pandas as pd
 from osgeo import gdal
 
 from . import __version__
-from . import s2, water as W
+from . import compat, s2, water as W
 
 CLASS_COLORS = {0: (154, 154, 154, 200), 1: (255, 255, 255, 0), 2: (31, 120, 180, 255),
                 3: (230, 80, 20, 255), 4: (255, 210, 40, 255), 5: (200, 205, 210, 255), 255: (0, 0, 0, 0)}
@@ -212,7 +212,7 @@ def _merge(parts: list, crs) -> gpd.GeoDataFrame:
 def _dissolved(gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     if gdf.empty:
         return gdf.drop(columns=["segment_id"], errors="ignore")
-    g = gdf.geometry.union_all()
+    g = compat.union_all(gdf.geometry)
     out = gpd.GeoDataFrame({"value": [1]}, geometry=[g], crs=gdf.crs).explode(index_parts=False).reset_index(drop=True)
     return out
 
@@ -406,7 +406,7 @@ def _sha(path: Path) -> str:
 def _versions() -> dict:
     out = {"python": sys.version.split()[0], "platform": platform.platform(), "engine": __version__,
            "gdal": gdal.__version__}
-    for m in ("numpy", "geopandas", "shapely", "pandas", "scipy", "pystac_client", "planetary_computer", "openpyxl"):
+    for m in ("numpy", "geopandas", "shapely", "pandas", "scipy", "openpyxl"):
         try:
             out[m] = __import__(m).__version__
         except Exception:
@@ -432,7 +432,7 @@ def write_all(cfg, run_dir: Path, route, sel, polys, corridor, tab, obs, arr, rg
     if extras:
         from . import report_ar
         sa = _merge(vec.get("study_area", []), crs)
-        aoi_geom = sa.geometry.union_all() if not sa.empty else None
+        aoi_geom = compat.union_all(sa.geometry) if not sa.empty else None
         try:
             files.update(report_ar.write_report(cfg, run_dir, tab, extras, prov, msgs, arr, rgb, ggrid, aoi_geom, route, seconds))
         except Exception as e:  # the Arabic summary must never cost the analysis

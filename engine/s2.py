@@ -22,6 +22,8 @@ import geopandas as gpd
 import numpy as np
 from osgeo import gdal, ogr, osr
 from scipy import ndimage
+
+from . import compat
 from shapely.geometry import shape
 
 gdal.UseExceptions()
@@ -174,7 +176,7 @@ def save_run_config(path: Path, config: dict) -> Path:
 
 @dataclass
 class Scene:
-    item: object                    # pystac.Item (signed)
+    item: object                    # stac.Item (addresses signed)
     id: str
     obs_date: date
     datetime_utc: str
@@ -186,9 +188,8 @@ class Scene:
 
 
 def open_catalog(timeout: int = 60):
-    import planetary_computer as pc
-    from pystac_client import Client
-    return Client.open(STAC_URL, modifier=pc.sign_inplace, timeout=timeout)
+    from . import stac
+    return stac.Catalog(STAC_URL, timeout=timeout)
 
 
 def search_scenes(region, crs: str, start: date, end: date, cfg: S2Config = S2Config(),
@@ -246,7 +247,7 @@ def scenes_table(scenes: list[Scene], region=None, crs: str | None = None):
                "tile_cloud_mean_pct": round(float(np.mean([s.cloud_pct for s in g])), 1),
                "tile_cloud_max_pct": round(float(np.max([s.cloud_pct for s in g])), 1)}
         if region is not None:
-            fp = gpd.GeoSeries([shape(s.item.geometry) for s in g], crs=4326).to_crs(crs).union_all()
+            fp = gpd.GeoSeries([shape(s.item.geometry) for s in g], crs=4326).to_crs(crs).pipe(compat.union_all)
             row["footprint_cover_pct"] = round(100.0 * fp.intersection(region).area / region.area, 1)
         rows.append(row)
     return pd.DataFrame(rows)
@@ -308,11 +309,9 @@ def reflectance_params(scene: Scene, cache_dir: Path, cfg: S2Config = S2Config()
     p = Path(cache_dir) / "s2" / "meta" / f"{scene.id}.json"
     if p.exists():
         return json.loads(p.read_text())
-    import requests
+    from . import stac
     href = scene.item.assets["product-metadata"].href
-    r = requests.get(href, timeout=cfg.http_timeout_s)
-    r.raise_for_status()
-    out = parse_radiometry(r.text, scene.id)
+    out = parse_radiometry(stac.get_text(href, cfg.http_timeout_s), scene.id)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out))
     return out
@@ -454,7 +453,7 @@ def limit_dates(scenes: list[Scene], region, crs: str, max_dates: int):
 
     def score(d):
         g = [s for s in scenes if s.obs_date == d]
-        fp = gpd.GeoSeries([shape(s.item.geometry) for s in g], crs=4326).to_crs(crs).union_all()
+        fp = gpd.GeoSeries([shape(s.item.geometry) for s in g], crs=4326).to_crs(crs).pipe(compat.union_all)
         return (-fp.intersection(region).area / region.area, float(np.mean([s.cloud_pct for s in g])))
 
     keep = set(sorted(dates, key=score)[:max_dates])

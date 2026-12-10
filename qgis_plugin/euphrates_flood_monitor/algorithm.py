@@ -253,6 +253,14 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
 
     def prepareAlgorithm(self, parameters, context, feedback):
         """Main thread, before the run: for a long stretch, show the length and ask whether to go on."""
+        from . import engine_loader
+        if not getattr(engine_loader, "_READY", False):               # the Python packages the engine needs (checked once per session)
+            from .requirements_dialog import ensure_requirements
+            from qgis.PyQt.QtWidgets import QApplication
+            if not ensure_requirements(QApplication.activeWindow()):        # offers to install what is missing
+                feedback.reportError(engine_loader.install_hint(engine_loader.missing_packages()), False)
+                return False
+            engine_loader._READY = True
         try:
             if not self.parameterAsBool(parameters, self.CONFIRM, context):
                 return True

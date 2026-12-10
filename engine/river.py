@@ -16,6 +16,8 @@ from shapely.geometry import LineString, MultiPoint, Point
 from shapely.ops import linemerge, substring
 from shapely.strtree import STRtree
 
+from . import compat
+
 HADITHA_LONLAT = (42.35533, 34.20671)
 RAMADI_LONLAT = (43.256403, 33.440425)
 
@@ -225,7 +227,7 @@ def partition_corridor(sections: gpd.GeoDataFrame, corridor, cfg: CorridorConfig
         by_id.setdefault(o, []).append(cell_list[int(hits[0])])
     rows = []
     for sid in sections["segment_id"]:
-        poly = shapely.union_all(by_id[sid]).intersection(corridor)
+        poly = compat.shapely_union_all(by_id[sid]).intersection(corridor)
         rows.append({"segment_id": sid, "geometry": poly})
     out = gpd.GeoDataFrame(rows, crs=cfg.crs)
     out["corridor_area_km2"] = (out.area / 1e6).round(6)
@@ -243,7 +245,7 @@ def check_partition(polys: gpd.GeoDataFrame, corridor, rel_tol: float = 1e-6) ->
         for j in tree.query(g, predicate="intersects"):
             if j > i:
                 max_overlap = max(max_overlap, g.intersection(geoms[j]).area)
-    union_gap = corridor.difference(shapely.union_all(geoms)).area
+    union_gap = corridor.difference(compat.shapely_union_all(geoms)).area
     res = {"sum_section_area_m2": total, "corridor_area_m2": corridor.area,
            "area_diff_m2": diff, "max_pairwise_overlap_m2": max_overlap,
            "uncovered_corridor_m2": union_gap}

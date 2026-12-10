@@ -27,7 +27,7 @@ def settings_fingerprint(cfg) -> dict:
     """Settings that change the baseline mask. Compared (not hashed) so a mismatch can be explained."""
     d = cfg.to_dict()
     # Only the cleaning settings that act on the baseline count; the rules for new flood patches do not change it.
-    clean = {k: d["clean"][k] for k in ("min_water_px", "relaxed_max_dist_m") if k in d["clean"]}
+    clean = {k: d["clean"][k] for k in ("min_water_px", "relaxed_max_dist_m", "require_river_link", "seed_m") if k in d["clean"]}
     return {"section_km": d["section_km"], "water": d["water"], "clean": clean, "masks": d["masks"],
             "cloud": d["cloud"], "res_m": d["s2"]["res_m"]}
 
@@ -89,7 +89,8 @@ class PolygonBaseline:
         g = g.to_crs(crs)
         if not g.geometry.geom_type.isin(["Polygon", "MultiPolygon"]).all():
             raise ValueError("The baseline layer must contain polygons.")
-        self.geom = g.geometry.make_valid().union_all()
+        from . import compat
+        self.geom = compat.union_all(g.geometry.make_valid())
         self.meta = {"dates": ["user polygon"], "source": str(path)}
         self.crs = crs
 

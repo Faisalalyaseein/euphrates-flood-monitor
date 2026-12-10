@@ -14,10 +14,9 @@ root = Path(__file__).resolve().parents[1]
 dest = Path(sys.argv[1]) if len(sys.argv) > 1 else root.parent / "_github" / "euphrates-flood-monitor"
 
 DIRS = ["engine", "qgis_plugin", "tests", "styles", "docs/release"]
-FILES = ["README.md", "LICENSE", "NOTICE.md", "requirements.txt", "Install_Tool.bat", "pytest.ini", "Start_Euphrates_Flood.qgz",
+FILES = ["README.md", "LICENSE", "NOTICE.md", "plugins.xml", "pytest.ini",
          "data/euphrates_osm.gpkg", "data/euphrates_iraq_route.gpkg",
-         "scripts/install_qgis_plugin.ps1", "scripts/run_qgis_python.ps1", "scripts/build_reference.py", "scripts/make_start_project.py",
-         "scripts/make_package.py", "scripts/make_public_repo.py"]
+         "scripts/run_qgis_python.ps1", "scripts/build_plugin_zip.py", "scripts/build_reference.py", "scripts/make_public_repo.py"]
 SKIP = {"__pycache__", ".pytest_cache"}
 
 def _rm(path):

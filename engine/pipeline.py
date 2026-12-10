@@ -18,6 +18,8 @@ import numpy as np
 import pandas as pd
 
 from . import ancillary as A
+from . import compat
+from . import paths as PATHS
 from . import reference as REF
 from . import river as R
 from . import s2
@@ -54,9 +56,9 @@ class AnalysisConfig:
     validation_path: Optional[str] = None    # optional hand-mapped flood polygons used to measure accuracy
     validation_layer: Optional[str] = None
     export_truecolor: bool = True
-    out_dir: str = str(ROOT / "outputs" / "runs")
+    out_dir: str = field(default_factory=PATHS.runs_dir)
     run_name: Optional[str] = None
-    cache_dir: str = str(ROOT / "cache")
+    cache_dir: str = field(default_factory=PATHS.cache_dir)
     water: W.WaterConfig = field(default_factory=W.WaterConfig)
     clean: W.CleanConfig = field(default_factory=W.CleanConfig)
     masks: A.MaskConfig = field(default_factory=A.MaskConfig)
@@ -238,6 +240,14 @@ def check_limits(cfg: AnalysisConfig, sel, e0: date, e1: date) -> None:
                            "long-stretch option (slower).")
 
 
+def _river_seed(route, poly, grid, seed_m: float):
+    """Pixels within seed_m of the river line (None if the line does not pass through the section): water there belongs to the river."""
+    near = route.intersection(poly.buffer(300))
+    if near.is_empty:
+        return None
+    return s2.polygon_mask(near.buffer(seed_m), grid)
+
+
 def _use_reference(cfg: AnalysisConfig) -> tuple[Optional[REF.Reference], str]:
     """(reference or None, message). 'auto' falls back to downloading, and says why."""
     if cfg.baseline_polygon:
@@ -290,7 +300,7 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
     ref, ref_msg = _use_reference(cfg)
     if ref_msg:
         msgs.append(ref_msg)
-    sel_region = polys.geometry.union_all()
+    sel_region = compat.union_all(polys.geometry)
     ggrid = s2.Grid.from_geom(sel_region, crs, res_m)
     lateral_ring = corridor.difference(route.buffer(max(cfg.buffer_m - cfg.water.edge_ring_m, 1.0), cap_style="flat"))
 
@@ -389,7 +399,8 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
 
         # ---- water classification, exclusion and cleaning
         t = time.time()
-        oe = W.classify_period(pe.obs, cfg.water, clean=cfg.clean, res=res_m)
+        seed = _river_seed(route, poly, grid, cfg.clean.seed_m)
+        oe = W.classify_period(pe.obs, cfg.water, clean=cfg.clean, res=res_m, seed=seed)
         W.apply_exclusion(oe, excl)
         if sec_ref is not None:
             bw, bv = sec_ref.window(grid)
@@ -399,15 +410,11 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
             ob = []
             base_dates = sec_ref.meta.get("dates", [])
         else:
-            ob = W.classify_period(pb.obs, cfg.water, clean=cfg.clean, res=res_m)
+            ob = W.classify_period(pb.obs, cfg.water, clean=cfg.clean, res=res_m, seed=seed)
             W.apply_exclusion(ob, excl)
             bw, bv, _, bn = W.baseline_water(ob, cfg.water)
             base_dates = [str(o.obs_date) for o in pb.obs]
         clean_stats = {"new_patches_rejected": 0, "new_px_rejected": 0, "recession_px_restored": 0}
-        seed = None
-        near_line = route.intersection(poly.buffer(300))
-        if not near_line.is_empty:
-            seed = s2.polygon_mask(near_line.buffer(cfg.clean.seed_m), grid)      # water near the river line is the river
         for o in oe:
             o.water, st = W.clean_event_water(bw, bv, o.water, o.valid, res_m, cfg.clean, seed)
             for k in clean_stats:
@@ -603,7 +610,7 @@ def _extras(cfg, arr, ggrid, tab, date_acc, totals_px, aoi, crs, pxa, sel, prov)
     if cfg.validation_path:
         try:
             g = gpd.read_file(cfg.validation_path, layer=cfg.validation_layer).to_crs(crs)
-            ref_m = s2.polygon_mask(g.geometry.make_valid().union_all(), ggrid)
+            ref_m = s2.polygon_mask(compat.union_all(g.geometry.make_valid()), ggrid)
             comp = np.isin(cf, (W.NON_WATER, W.BASELINE_WATER, W.NEW_INUNDATION, W.RECESSION))
             truth = ref_m & comp & (cf != W.BASELINE_WATER)
             tp, fp, fn = int((new & truth).sum()), int((new & ~truth & comp).sum()), int((~new & truth).sum())
@@ -634,7 +641,7 @@ def build_reference_baseline(cfg: AnalysisConfig, progress: Optional[Callable[[s
     rcfg, route, all_sections, corridor, all_polys, sel = _prepare(cfg)
     polys = all_polys.set_index("segment_id")
     crs, res_m = rcfg.crs, cfg.s2.res_m
-    ggrid = s2.Grid.from_geom(polys.geometry.union_all(), crs, res_m)
+    ggrid = s2.Grid.from_geom(compat.union_all(polys.geometry), crs, res_m)
     arr = np.full((ggrid.ny, ggrid.nx), 255, np.uint8)
     catalog = catalog or s2.open_catalog(cfg.s2.http_timeout_s)
     cache = Path(cfg.cache_dir)
@@ -666,15 +673,21 @@ def build_reference_baseline(cfg: AnalysisConfig, progress: Optional[Callable[[s
             excl, minfo = A.exclusion_mask(grid, poly, crs, route, cache, catalog, cfg.masks, cfg.s2)
         except Exception as e:
             excl, minfo = np.zeros(rmask.shape, bool), {"warnings": [f"masks not applied: {e}"]}
-        ob = W.classify_period(pb.obs, cfg.water, clean=cfg.clean, res=res_m)
+        ob = W.classify_period(pb.obs, cfg.water, clean=cfg.clean, res=res_m, seed=_river_seed(route, poly, grid, cfg.clean.seed_m))
         W.apply_exclusion(ob, excl)
         bw, bv, _, _ = W.baseline_water(ob, cfg.water)
+        union = np.any([o.water for o in ob], axis=0) & rmask             # water on any date: the stored water should be close to it
+        n_w, n_u = int((bw & rmask).sum()), int(union.sum())
+        qa_warn = ([f"the stored water ({n_w * res_m * res_m / 1e6:.2f} km2) is much smaller than the water seen on any date "
+                    f"({n_u * res_m * res_m / 1e6:.2f} km2): the dates disagree here"] if n_u and n_w < 0.6 * n_u else [])
         out = np.where(bv, bw.astype(np.uint8), 255).astype(np.uint8)
         _paste(arr, ggrid, out, grid, rmask)
         dates = [str(o.obs_date) for o in pb.obs]
         all_dates.update(dates)
         secinfo[sid] = {"status": "ok", "dates": dates, "scene_ids": [x for o in pb.obs for x in o.scene_ids],
-                        "valid_pct": round(100.0 * int((bv & rmask).sum()) / max(int(rmask.sum()), 1), 1), "warnings": minfo.get("warnings", [])}
+                        "valid_pct": round(100.0 * int((bv & rmask).sum()) / max(int(rmask.sum()), 1), 1),
+                        "water_km2": round(n_w * res_m * res_m / 1e6, 3), "water_any_date_km2": round(n_u * res_m * res_m / 1e6, 3),
+                        "warnings": list(minfo.get("warnings", [])) + qa_warn}
         np.savez_compressed(ck, out=out, info=json.dumps(secinfo[sid]))
         del pb, ob
     out_dir.mkdir(parents=True, exist_ok=True)

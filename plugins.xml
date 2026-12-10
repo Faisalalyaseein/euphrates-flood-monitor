@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugins>
+  <pyqgis_plugin name="Euphrates Flood Monitor" version="1.1.0">
+    <description><![CDATA[Flood change along a river from Sentinel-2: newly inundated area per 10 km section (Processing tool).]]></description>
+    <about><![CDATA[Arabic two-page PDF report, tables, maps and a QGIS project. Everything the tool needs is inside the plugin. Estimates from satellite images, not field-verified.]]></about>
+    <version>1.1.0</version>
+    <qgis_minimum_version>3.34</qgis_minimum_version>
+    <homepage>https://github.com/Faisalalyaseein/euphrates-flood-monitor</homepage>
+    <file_name>euphrates_flood_monitor-1.1.0.zip</file_name>
+    <author_name>Faisal Alaa</author_name>
+    <download_url>https://github.com/Faisalalyaseein/euphrates-flood-monitor/releases/download/v1.1.0/euphrates_flood_monitor-1.1.0.zip</download_url>
+    <uploaded_by>Faisalalyaseein</uploaded_by>
+    <experimental>False</experimental>
+    <deprecated>False</deprecated>
+    <tracker>https://github.com/Faisalalyaseein/euphrates-flood-monitor/issues</tracker>
+    <repository>https://github.com/Faisalalyaseein/euphrates-flood-monitor</repository>
+    <tags>flood,sentinel-2,water,processing,euphrates</tags>
+    <icon>icon.svg</icon>
+    <server>False</server>
+  </pyqgis_plugin>
+</plugins>

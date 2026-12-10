@@ -71,6 +71,17 @@ class StretchPreviewAlgorithm(QgsProcessingAlgorithm):
         self.addParameter(QgsProcessingParameterFolderDestination(self.OUT, self.tr("Folder for the preview files\nمجلد ملفات الفحص"), defaultValue=default_output_dir()))
         self.addOutput(QgsProcessingOutputNumber(self.LEN, self.tr("Stretch length (km)")))
 
+    def prepareAlgorithm(self, parameters, context, feedback):
+        from . import engine_loader
+        if not getattr(engine_loader, "_READY", False):
+            from .requirements_dialog import ensure_requirements
+            from qgis.PyQt.QtWidgets import QApplication
+            if not ensure_requirements(QApplication.activeWindow()):
+                feedback.reportError(engine_loader.install_hint(engine_loader.missing_packages()), False)
+                return False
+            engine_loader._READY = True
+        return True
+
     def processAlgorithm(self, parameters, context, feedback):
         out = Path(self.parameterAsString(parameters, self.OUT, context))
         out.mkdir(parents=True, exist_ok=True)

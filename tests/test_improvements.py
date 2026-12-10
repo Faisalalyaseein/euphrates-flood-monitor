@@ -204,3 +204,24 @@ def test_flood_patches_far_from_the_river_are_removed_even_when_big():
     assert not new[80:95, 40:55].any() and not new[0:30, 0:30].any()
     assert new[31:37, 0:6].all()
     assert st["new_patches_rejected"] >= 2
+
+
+def test_dark_river_water_connected_to_the_river_line_is_kept():
+    """Very dark clear water has water index 0 (below the floor of both bands) and only passes the relaxed rule. With no ordinary water
+    nearby it used to vanish; water connected to the river line is now kept, a dark patch away from the river still goes."""
+    n = 60
+    R = lambda v: np.full((n, n), v, np.float32)
+    refl = {"B02": R(0.04), "B03": R(0.0001), "B04": R(0.05), "B08": R(0.0001), "B11": R(0.01), "B12": R(0.01)}   # everything dark
+    refl["B03"][:, :] = 0.08; refl["B04"][:, :] = 0.09; refl["B08"][:, :] = 0.25; refl["B11"][:, :] = 0.2; refl["B12"][:, :] = 0.15  # land
+    for r_, c_ in ((slice(25, 35), slice(0, 60)), (slice(2, 10), slice(2, 10))):                  # the river, and a dark patch far from it
+        for b in ("B03", "B08", "B04", "B02"):
+            refl[b][r_, c_] = 0.0001
+        refl["B11"][r_, c_] = 0.01; refl["B12"][r_, c_] = 0.01
+    valid = np.ones((n, n), bool)
+    o = s2.DateObservation(date(2026, 8, 5), ["s"], refl, valid, ~valid)
+    seed = np.zeros((n, n), bool); seed[28:32, :] = True
+    plain = W.classify_period([o], W.WaterConfig(), clean=W.CleanConfig(), res=10.0)[0]
+    linked = W.classify_period([o], W.WaterConfig(), clean=W.CleanConfig(), res=10.0, seed=seed)[0]
+    assert not plain.water[25:35, :].any()                       # old behaviour: no ordinary water anywhere, so the river disappeared
+    assert linked.water[25:35, :].all()                          # now kept
+    assert not linked.water[2:10, 2:10].any()                    # the far dark patch is not connected to the river line

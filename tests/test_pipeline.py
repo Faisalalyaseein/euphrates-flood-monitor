@@ -78,7 +78,8 @@ def test_real_one_section_run_exports_everything(tmp_path):
     from osgeo import gdal
     import geopandas as gpd
     cfg = P.AnalysisConfig(baseline=("2026-08-13", "2026-08-13"), event=("2026-10-17", "2026-10-17"),
-                           sections=["EUPH_000_010"], out_dir=str(tmp_path), run_name="t", cache_dir=str(ROOT / "cache"))
+                           sections=["EUPH_000_010"], out_dir=str(tmp_path), run_name="t", cache_dir=str(ROOT / "cache"),
+                           route_path=str(ROOT / "data" / "river_route.gpkg"))
     res = P.run_analysis(cfg)
     assert res.status == "ok", res.messages
     assert res.checks["all_ok"], res.checks

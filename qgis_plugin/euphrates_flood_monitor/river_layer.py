@@ -4,8 +4,9 @@ Nothing is added automatically when QGIS starts: the tool works without the laye
 river line on their own). The layer is a visual aid for clicking the points, so it comes from the menu entry
 "Add the Euphrates river to the map", from the toolbox tool "0. Add the Euphrates river", or from the ready-made start project.
 """
-from qgis.core import (QgsCoordinateReferenceSystem, QgsLineSymbol, QgsProcessingAlgorithm, QgsProcessingParameterBoolean, QgsProject,
-                       QgsRasterLayer, QgsSingleSymbolRenderer, QgsVectorLayer)
+from qgis.core import (QgsBookmark, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsLineSymbol, QgsProcessingAlgorithm,
+                       QgsProcessingParameterBoolean, QgsProject, QgsRasterLayer, QgsReferencedRectangle, QgsRectangle,
+                       QgsSingleSymbolRenderer, QgsVectorLayer)
 from qgis.PyQt.QtCore import QCoreApplication
 
 from .engine_loader import engine_root
@@ -96,3 +97,36 @@ class AddRiverAlgorithm(QgsProcessingAlgorithm):
                                    self.parameterAsBool(parameters, self.BASE, context))
         feedback.pushInfo("Added: " + ", ".join(added) if added else "The river is already in the project.")
         return {}
+
+
+# ---------------------------------------------------------------- a ready-made start project (replaces a separate .qgz file)
+IMAGERY_URI = ("type=xyz&url=https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}&zmax=19&zmin=0")
+TOWNS = [("Al-Qaim | القائم", 41.0, 34.38), ("Ana | عانة", 41.98, 34.47), ("Haditha | حديثة", 42.36, 34.14),
+         ("Heet | هيت", 42.83, 33.64), ("Ramadi | الرمادي", 43.26, 33.43), ("Fallujah | الفلوجة", 43.78, 33.35)]
+BOX = 0.18          # half width of a bookmark in degrees (about 20 km). The town positions are approximate: for navigation only.
+
+
+def build_start_project(project=None):
+    """Fill a (new, empty) project: UTM 38N, satellite basemap, the river, the stored August water (hidden), town bookmarks."""
+    project = project or QgsProject.instance()
+    project.setCrs(QgsCoordinateReferenceSystem("EPSG:32638"))
+    project.setTitle("Euphrates flood analysis | تحليل الغمر على نهر الفرات")
+    root = engine_root()
+    tree = project.layerTreeRoot()
+    ima = QgsRasterLayer(IMAGERY_URI, "Imagery (Esri) | صور الأقمار", "wms")
+    project.addMapLayer(ima, False)
+    tree.addLayer(ima)
+    add_bundled_layers(project, set_crs=False, with_baseline=True)
+    ll = QgsCoordinateReferenceSystem("EPSG:4326")
+    for name, x, y in TOWNS:
+        b = QgsBookmark()
+        b.setName(name)
+        b.setGroup("Towns | المدن")
+        b.setExtent(QgsReferencedRectangle(QgsRectangle(x - BOX, y - BOX, x + BOX, y + BOX), ll))
+        project.bookmarkManager().addBookmark(b)
+    for lyr in project.mapLayers().values():
+        if lyr.customProperty(_TAG) == "river":
+            ext = QgsCoordinateTransform(lyr.crs(), project.crs(), project).transformBoundingBox(lyr.extent())
+            project.viewSettings().setDefaultViewExtent(QgsReferencedRectangle(ext, project.crs()))
+            return ext
+    return None

@@ -159,18 +159,28 @@ class ObsWater:
 
 
 def classify_period(obs: list[DateObservation], cfg: WaterConfig = WaterConfig(),
-                    method: Optional[str] = None, clean: Optional[CleanConfig] = None, res: float = 10.0) -> list[ObsWater]:
+                    method: Optional[str] = None, clean: Optional[CleanConfig] = None, res: float = 10.0, seed=None) -> list[ObsWater]:
+    """`seed`: pixels near the river line. Relaxed (turbid or very dark) water that is connected to the river is the river itself and is kept
+    even where no ordinary water lies within relaxed_max_dist_m (deep clear water is darker than the floor of both bands, so its water
+    index is 0 and it only passes the relaxed rule)."""
     out = []
     for o in obs:
         strict, extra, near = classify_parts(o.refl, cfg, method)
         strict &= o.valid
         extra &= o.valid
         if clean is not None and clean.relaxed_max_dist_m > 0 and extra.any():
+            keep = np.zeros_like(extra)
             if strict.any():
                 d = ndimage.distance_transform_edt(~strict) * res
-                extra &= d <= clean.relaxed_max_dist_m        # relaxed water only next to ordinary water
-            else:
-                extra[:] = False
+                keep = extra & (d <= clean.relaxed_max_dist_m)        # relaxed water next to ordinary water
+            if seed is not None and clean.require_river_link:
+                both = strict | extra
+                lab, n_ = ndimage.label(both, structure=np.ones((3, 3), bool))
+                touch = np.unique(lab[seed & both])
+                touch = touch[touch > 0]
+                if len(touch):
+                    keep |= extra & np.isin(lab, touch)                # relaxed water connected to the river line
+            extra = keep
         w = strict | extra
         near &= o.valid
         min_px = max(cfg.min_patch_px, clean.min_water_px if clean is not None else 0)
