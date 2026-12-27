@@ -13,12 +13,14 @@ from qgis.core import (QgsApplication, QgsCoordinateReferenceSystem, QgsCoordina
 from qgis.gui import QgsMapToolEmitPoint, QgsMapToolExtent, QgsRubberBand, QgsVertexMarker
 from qgis.PyQt.QtCore import QDate, QDateTime, QProcess, QProcessEnvironment, Qt, QTime, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QPixmap
-from qgis.PyQt.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDateEdit, QDockWidget, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-                                 QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
+from qgis.PyQt.QtWidgets import (QAbstractItemView, QButtonGroup, QDockWidget, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
+                                 QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QTableWidget, QTableWidgetItem,
                                  QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from .algorithm import MAX_EVENT_DAYS, FloodChangeAlgorithm as F, default_output_dir
 from .engine_loader import engine_module, engine_root, python_executable, subprocess_env
+from .widgets import DateBox, ListBox, NumberBox
+from .i18n import T, direction, language, pick, set_language
 
 ALG_ID = "euphratesflood:floodchange"
 UTM = "EPSG:32638"
@@ -60,7 +62,7 @@ def _note(text=""):
     return w
 
 
-HELP = """<div dir="rtl" align="right">
+HELP_AR = """<div dir="rtl" align="right">
 <h3>الخطوات</h3>
 <p>1. <b>المنطقة:</b> نقطتان على النهر، أو مستطيل فوقه.</p>
 <p>2. <b>أسبوع الغمر</b> ونوع الصور: بصرية، أو رادار للأيام الغائمة.</p>
@@ -71,8 +73,20 @@ HELP = """<div dir="rtl" align="right">
 <p>النتيجة تقدير من صور الأقمار، غير متحقق ميدانياً.</p>
 </div>"""
 
+HELP_EN = """<div dir="ltr">
+<h3>Steps</h3>
+<p>1. <b>Area:</b> two points on the river, or a rectangle drawn over it.</p>
+<p>2. <b>Inundation week</b> and images: optical, or radar for cloudy days.</p>
+<p>3. <b>Run</b>. The result is compared with the stored August water.</p>
+<p><b>More:</b> compare with a date you choose (press "Check images" first), discharge, your own layers, the folder and the image cache.</p>
+<h3>After the run (Results tab)</h3>
+<p><b>Review the result</b> first, remove wrong patches and approve. Then the report. The manager brief, field file and maps are under "More".</p>
+<p>The report, dashboard and printed maps are in Arabic.</p>
+<p>The result is an estimate from satellite images, not field-verified.</p>
+</div>"""
 
-def _header():
+
+def _header(switch):
     """The slate title bar with the partners' logos, as on the other Anbar tools."""
     box = QWidget()
     box.setObjectName("efmHeader")
@@ -80,10 +94,15 @@ def _header():
     box.setAttribute(Qt.WA_StyledBackground, True)
     v = QVBoxLayout(box)
     v.setContentsMargins(8, 6, 8, 6)
-    title = QLabel("رصد الغمر على نهر الفرات")
+    switch.setStyleSheet("QPushButton{color:white; background:transparent; border:1px solid #94a3b8; border-radius:4px; padding:1px 10px;}")
+    top = QHBoxLayout()
+    top.addStretch(1)
+    top.addWidget(switch)
+    v.addLayout(top)
+    title = QLabel(T("رصد الغمر على نهر الفرات", "Euphrates Inundation Monitor"))
     title.setStyleSheet("font-weight:bold; font-size:13pt;")
     title.setAlignment(Qt.AlignCenter)
-    sub = QLabel("Euphrates Inundation Monitor")
+    sub = QLabel(T("Euphrates Inundation Monitor", "رصد الغمر على نهر الفرات"))
     sub.setStyleSheet("font-size:8pt;")
     sub.setAlignment(Qt.AlignCenter)
     v.addWidget(title)
@@ -113,7 +132,8 @@ def _header():
 
 
 def _date_edit(d):
-    w = QDateEdit(d)
+    w = DateBox(d)
+    w.setMaximumDate(QDate.currentDate())        # there are no pictures of the future
     w.setCalendarPopup(True)
     w.setDisplayFormat("yyyy-MM-dd")
     w.setLayoutDirection(Qt.LeftToRight)
@@ -122,7 +142,8 @@ def _date_edit(d):
 
 def _foldable():
     """A «المزيد» button and the box it shows and hides."""
-    button, box = QPushButton("المزيد ▾"), QWidget()
+    more, less = T("المزيد ▾", "More ▾"), T("أقل ▴", "Less ▴")
+    button, box = QPushButton(more), QWidget()
     button.setCheckable(True)
     button.setFlat(True)
     layout = QVBoxLayout(box)
@@ -131,16 +152,16 @@ def _foldable():
 
     def show(on):
         box.setVisible(on)
-        button.setText("أقل ▴" if on else "المزيد ▾")
+        button.setText(less if on else more)
 
     button.toggled.connect(show)
     return button, box
 
 
 class InundationPanel(QDockWidget):
-    def __init__(self, iface, open_advanced, parent=None, open_review=None):
-        super().__init__("تحليل الغمر · Inundation", parent)
-        self.open_review = open_review
+    def __init__(self, iface, open_advanced, parent=None, open_review=None, on_language=None):
+        super().__init__(T("تحليل الغمر", "Inundation"), parent)
+        self.open_review, self.on_language = open_review, on_language
         self.setObjectName("EuphratesInundationPanel")
         self.iface, self.canvas, self.open_advanced = iface, iface.mapCanvas(), open_advanced
         self.start_pt = self.end_pt = None          # (lon, lat) on the river line
@@ -163,47 +184,47 @@ class InundationPanel(QDockWidget):
     # ------------------------------------------------------------ layout
     def _build(self):
         body = QWidget()
-        body.setLayoutDirection(Qt.RightToLeft)
+        body.setLayoutDirection(direction())
         v = QVBoxLayout(body)
 
-        v.addWidget(_head("1. المنطقة · Area"))
+        v.addWidget(_head(T("1. المنطقة", "1. Area")))
         row = QHBoxLayout()
-        self.b_start = QPushButton("نقطة أولى · Point 1")
-        self.b_end = QPushButton("نقطة ثانية · Point 2")
+        self.b_start = QPushButton(T("نقطة أولى", "Point 1"))
+        self.b_end = QPushButton(T("نقطة ثانية", "Point 2"))
         self.b_start.clicked.connect(lambda: self._pick_point("start"))
         self.b_end.clicked.connect(lambda: self._pick_point("end"))
         row.addWidget(self.b_start)
         row.addWidget(self.b_end)
         v.addLayout(row)
         row = QHBoxLayout()
-        b = QPushButton("أو ارسم مستطيل · Rectangle")
+        b = QPushButton(T("أو ارسم مستطيلاً", "Or draw a rectangle"))
         b.clicked.connect(self._pick_rect)
         row.addWidget(b)
-        b = QPushButton("امسح · Clear")
+        b = QPushButton(T("امسح", "Clear"))
         b.clicked.connect(self.clear_area)
         row.addWidget(b)
         v.addLayout(row)
-        self.area_note = _note("اضغط «نقطة أولى» ثم انقر على النهر. النقطة تنسحب إلى خط النهر.")
+        self.area_note = _note(T("اضغط «نقطة أولى» ثم انقر على النهر. النقطة تنسحب إلى خط النهر.", "Press Point 1, then click on the river. The point moves onto the river line."))
         v.addWidget(self.area_note)
-        b = QPushButton("أضف النهر وصور الأقمار إلى الخريطة · Add map")
+        b = QPushButton(T("أضف النهر وصور الأقمار إلى الخريطة", "Add the river and a satellite map"))
         b.clicked.connect(self._add_map)
         v.addWidget(b)
 
-        v.addWidget(_head("2. أسبوع الغمر · Inundation week"))
+        v.addWidget(_head(T("2. أسبوع الغمر", "2. Inundation week")))
         end = QDate.currentDate().addDays(-2)
         self.d0 = _date_edit(end.addDays(-6))
         self.d1 = _date_edit(end)
         self.d0.dateChanged.connect(self._week_changed)
         self.d1.dateChanged.connect(lambda _: self._forget_check())
         row = QHBoxLayout()
-        row.addWidget(QLabel("من"))
+        row.addWidget(QLabel(T("من", "From")))
         row.addWidget(self.d0, 1)
-        row.addWidget(QLabel("إلى"))
+        row.addWidget(QLabel(T("إلى", "To")))
         row.addWidget(self.d1, 1)
         v.addLayout(row)
-        v.addWidget(_note("الأداة تختار أنظف صورة داخل هذه المدة."))
-        self.r_s2 = QRadioButton("صور بصرية · Sentinel-2")
-        self.r_s1 = QRadioButton("رادار للأيام الغائمة · Sentinel-1")
+        v.addWidget(_note(T("الأداة تختار أنظف صورة داخل هذه المدة.", "The tool takes the clearest image inside this period.")))
+        self.r_s2 = QRadioButton(T("صور بصرية (Sentinel-2)", "Optical images (Sentinel-2)"))
+        self.r_s1 = QRadioButton(T("رادار للأيام الغائمة (Sentinel-1)", "Radar, for cloudy days (Sentinel-1)"))
         self.r_s2.setChecked(True)
         box = QWidget()                                  # own box: these two radios must not switch the comparison radios
         bv = QVBoxLayout(box)
@@ -222,9 +243,9 @@ class InundationPanel(QDockWidget):
         v.addWidget(self.more)
         v.addStretch(1)
         v = self.more.layout()                        # what follows is optional
-        v.addWidget(_head("المقارنة مع · Compare with"))
-        self.r_ref = QRadioButton("المرجع الثابت (آب 2026) · Stored reference")
-        self.r_date = QRadioButton("تاريخ معين · A chosen date")
+        v.addWidget(_head(T("المقارنة مع", "Compare with")))
+        self.r_ref = QRadioButton(T("المرجع الثابت (آب 2026)", "Stored reference (August 2026)"))
+        self.r_date = QRadioButton(T("تاريخ معين", "A chosen date"))
         # each pair has its own group: without it Qt treats all four radios of the panel as one set and the choices jam
         self.g_sensor, self.g_compare = QButtonGroup(self), QButtonGroup(self)
         for group, pair in ((self.g_sensor, (self.r_s2, self.r_s1)), (self.g_compare, (self.r_ref, self.r_date))):
@@ -237,33 +258,33 @@ class InundationPanel(QDockWidget):
         v.addWidget(self.r_date)
         self.dc = _date_edit(end.addDays(-37))
         self.dc.dateChanged.connect(lambda _: self._forget_check())
-        self.dc_pick = QComboBox()
+        self.dc_pick = ListBox()
         self.dc_pick.setLayoutDirection(Qt.LeftToRight)
         self.dc.setEnabled(False)
         self.dc_pick.setEnabled(False)
         v.addWidget(self.dc)
-        self.pick_note = _note("الصورة المعتمدة للمقارنة (تظهر بعد الفحص):")
+        self.pick_note = _note(T("الصورة المعتمدة للمقارنة (تظهر بعد الفحص):", "Image used for the comparison (after the check):"))
         v.addWidget(self.pick_note)
         v.addWidget(self.dc_pick)
 
-        v.addWidget(_head("الصور المتاحة · Available images"))
-        self.b_check = QPushButton("افحص الصور · Check images")
+        v.addWidget(_head(T("الصور المتاحة", "Available images")))
+        self.b_check = QPushButton(T("افحص الصور", "Check images"))
         self.b_check.clicked.connect(self.check_images)
         v.addWidget(self.b_check)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["الفترة", "التاريخ", "الغيوم ٪", "تغطية ٪"])
+        self.table.setHorizontalHeaderLabels(self._headers(False))
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)     # the date must be readable
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setMinimumHeight(150)
         v.addWidget(self.table)
-        self.check_note = _note("الغيوم هي نسبة المشهد كله، لا منطقتك وحدها.")
+        self.check_note = _note(self._cloud_note_for(False))
         v.addWidget(self.check_note)
 
-        v.addWidget(_head("التصريف (اختياري) · Discharge"))
-        self.q_release, self.q_syria = QSpinBox(), QSpinBox()
-        for label, w in (("إطلاق سد حديثة", self.q_release), ("الوارد من سوريا", self.q_syria)):
+        v.addWidget(_head(T("التصريف (اختياري)", "Discharge (optional)")))
+        self.q_release, self.q_syria = NumberBox(), NumberBox()
+        for label, w in ((T("إطلاق سد حديثة", "Haditha release"), self.q_release), (T("الوارد من سوريا", "Inflow from Syria"), self.q_syria)):
             w.setRange(0, 100000)
             w.setSingleStep(50)
             w.setSuffix(" m³/s")
@@ -275,21 +296,22 @@ class InundationPanel(QDockWidget):
             v.addLayout(row)
         self.q_date = _date_edit(self.d0.date())
         row = QHBoxLayout()
-        row.addWidget(QLabel("تاريخ الرقم"))
+        row.addWidget(QLabel(T("تاريخ الرقم", "Date of the figure")))
         row.addWidget(self.q_date, 1)
         v.addLayout(row)
         self.q_source = QLineEdit()
-        self.q_source.setPlaceholderText("مصدر الرقم (دائرة أو محطة)")
+        self.q_source.setPlaceholderText(T("مصدر الرقم (دائرة أو محطة)", "Source (office or station)"))
         v.addWidget(self.q_source)
-        v.addWidget(_note("يُكتب في التقرير وفي سجل discharge_log.csv بمجلد النتائج. الأداة لا تحسب منه شيئاً."))
+        v.addWidget(_note(T("يُكتب في التقرير وفي سجل discharge_log.csv بمجلد النتائج. الأداة لا تحسب منه شيئاً.", "Written in the report and in discharge_log.csv in the results folder. Nothing is calculated from it.")))
 
+        self.asset_ids_kept = list(getattr(self, "asset_ids", []))
         self.asset_ids = []
-        self.b_assets = QPushButton("طبقات المديرية (اختياري) · Own layers")
+        self.b_assets = QPushButton(self._assets_text(0))
         self.b_assets.clicked.connect(self._pick_assets)
         v.addWidget(self.b_assets)
-        v.addWidget(_note("مضخات وسداد وطرق وجسور من مشروعك، ليُعطى الغمر القريب منها أولوية عالية."))
+        v.addWidget(_note(T("مضخات وسداد وطرق وجسور من مشروعك، ليُعطى الغمر القريب منها أولوية عالية.", "Pumps, levees, roads and bridges from your project: inundation near them gets high priority.")))
 
-        v.addWidget(_head("مجلد الحفظ · Folder"))
+        v.addWidget(_head(T("مجلد الحفظ", "Results folder")))
         row = QHBoxLayout()
         self.folder = QLineEdit(default_output_dir())
         self.folder.setLayoutDirection(Qt.LeftToRight)
@@ -299,24 +321,24 @@ class InundationPanel(QDockWidget):
         row.addWidget(self.folder, 1)
         row.addWidget(b)
         v.addLayout(row)
-        b = QPushButton("خيارات متقدمة · Advanced")
+        b = QPushButton(T("خيارات متقدمة", "Advanced options"))
         b.setFlat(True)
         b.clicked.connect(lambda: self.open_advanced())
         v.addWidget(b)
 
-        v.addWidget(_head("كاش الصور · Image cache"))
+        v.addWidget(_head(T("كاش الصور", "Image cache")))
         self.cache_note = _note("")
         v.addWidget(self.cache_note)
-        self.b_clear = QPushButton("امسح كاش الصور · Clear cache")
+        self.b_clear = QPushButton(T("امسح كاش الصور", "Clear the image cache"))
         self.b_clear.clicked.connect(self.clear_cache)
         v.addWidget(self.b_clear)
         self.b_more.toggled.connect(lambda on: self._show_cache() if on else None)   # measured only when looked at
 
         # ---------------- results tab
         results = QWidget()
-        results.setLayoutDirection(Qt.RightToLeft)
+        results.setLayoutDirection(direction())
         r = QVBoxLayout(results)
-        self.result = QLabel("لا توجد نتيجة بعد. شغّل التحليل من تبويب التشغيل.")
+        self.result = QLabel(T("لا توجد نتيجة بعد. شغّل التحليل من تبويب التشغيل.", "No result yet. Run the analysis on the Run tab."))
         self.result.setWordWrap(True)
         self.result.setStyleSheet("font-weight:bold;")
         r.addWidget(self.result)
@@ -327,49 +349,49 @@ class InundationPanel(QDockWidget):
             x.clicked.connect(action)
             return x
 
-        r.addWidget(_head("راجع أولاً · Check first"))
-        self.b_review = button("راجع النتيجة وصحّحها · Review", lambda: self.open_review(self.results.get(F.O_RUN)))
+        r.addWidget(_head(T("راجع أولاً", "Check first")))
+        self.b_review = button(T("راجع النتيجة وصحّحها", "Review and correct the result"), lambda: self.open_review(self.results.get(F.O_RUN)))
         r.addWidget(self.b_review)
-        self.b_confirm = button("أكّد الرادار بالبصري · Confirm", self.confirm_radar)
-        self.b_confirm.setToolTip("يقارن نتيجة الرادار بأول صورة صافية بعد تاريخها. جرّبه بعد أيام إن لم تتوفر صورة.")
+        self.b_confirm = button(T("أكّد الرادار بالبصري", "Confirm radar with optical"), self.confirm_radar)
+        self.b_confirm.setToolTip(T("يقارن نتيجة الرادار بأول صورة صافية بعد تاريخها. جرّبه بعد أيام إن لم تتوفر صورة.", "Compares the radar result with the first clear optical image after its date. Try again in a few days if there is none."))
         self.b_confirm.setVisible(False)              # only a radar result has something to confirm
         r.addWidget(self.b_confirm)
-        r.addWidget(_head("التقرير · Report"))
-        self.b_pdf = button("التقرير PDF", lambda: self._open(self.results.get(F.O_PDF)))
+        r.addWidget(_head(T("التقرير", "Report")))
+        self.b_pdf = button(T("التقرير PDF", "PDF report (Arabic)"), lambda: self._open(self.results.get(F.O_PDF)))
         r.addWidget(self.b_pdf)
 
         self.b_more_results, more = _foldable()
         r.addWidget(self.b_more_results)
         r.addWidget(more)
         m = more.layout()
-        m.addWidget(_head("للمدير والفرق · Manager and field"))
-        self.b_brief = button("موقف المدير · Brief", lambda: self._open(self._report_file("موقف_المدير.html")))
-        self.b_kml = button("ملف الفرق · KML", self._open_kml)
+        m.addWidget(_head(T("للمدير والفرق", "Manager and field teams")))
+        self.b_brief = button(T("موقف المدير", "Manager brief (Arabic)"), lambda: self._open(self._report_file("موقف_المدير.html")))
+        self.b_kml = button(T("ملف الفرق (KML)", "Field file (KML)"), self._open_kml)
         m.addWidget(self.b_brief)
         m.addWidget(self.b_kml)
-        m.addWidget(_head("الخرائط والملفات · Maps and files"))
-        self.b_dash = button("الداشبورد · Dashboard", lambda: self._open(self._dashboard()))
-        self.b_map = button("طباعة خريطة A3 / A4 · Print map", self._print_map)
+        m.addWidget(_head(T("الخرائط والملفات", "Maps and files")))
+        self.b_dash = button(T("الداشبورد", "Dashboard (Arabic)"), lambda: self._open(self._dashboard()))
+        self.b_map = button(T("طباعة خريطة A3 / A4", "Print an A3 / A4 map"), self._print_map)
         m.addWidget(self.b_dash)
         m.addWidget(self.b_map)
-        self.b_dir = button("مجلد النتائج · Folder", lambda: self._open(self.results.get(F.O_RUN)))
-        self.b_priority = button("أعد حساب الأولوية · Re-rank", self.recompute_priority)
+        self.b_dir = button(T("مجلد النتائج", "Result folder"), lambda: self._open(self.results.get(F.O_RUN)))
+        self.b_priority = button(T("أعد حساب الأولوية", "Recalculate priority"), self.recompute_priority)
         m.addWidget(self.b_dir)
         m.addWidget(self.b_priority)
         r.addStretch(1)
 
         help_page = QTextBrowser()
-        help_page.setHtml(HELP)
+        help_page.setHtml(T(HELP_AR, HELP_EN))
 
         # ---------------- bottom bar: always in view
         bottom = QWidget()
-        bottom.setLayoutDirection(Qt.RightToLeft)
+        bottom.setLayoutDirection(direction())
         f = QVBoxLayout(bottom)
         f.setContentsMargins(8, 4, 8, 6)
-        self.b_run = QPushButton("شغّل التحليل · Run")
+        self.b_run = QPushButton(T("شغّل التحليل", "Run the analysis"))
         self.b_run.setStyleSheet("font-weight:bold; padding:7px;")
         self.b_run.clicked.connect(self.run_analysis)
-        self.b_cancel = QPushButton("إلغاء · Cancel")
+        self.b_cancel = QPushButton(T("إلغاء", "Cancel"))
         self.b_cancel.setEnabled(False)
         self.b_cancel.clicked.connect(self.cancel)
         row = QHBoxLayout()
@@ -388,21 +410,23 @@ class InundationPanel(QDockWidget):
             area = QScrollArea()
             area.setWidgetResizable(True)
             area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            area.setLayoutDirection(Qt.RightToLeft)
+            area.setLayoutDirection(direction())
             area.setWidget(page)
             return area
 
         self.tabs = QTabWidget()
-        self.tabs.setLayoutDirection(Qt.RightToLeft)
-        self.tabs.addTab(scrolled(body), "التشغيل")
-        self.tabs.addTab(scrolled(results), "النتائج")
-        self.tabs.addTab(help_page, "مساعدة")
+        self.tabs.setLayoutDirection(direction())
+        self.tabs.addTab(scrolled(body), T("التشغيل", "Run"))
+        self.tabs.addTab(scrolled(results), T("النتائج", "Results"))
+        self.tabs.addTab(help_page, T("مساعدة", "Help"))
 
         whole = QWidget()
         w = QVBoxLayout(whole)
         w.setContentsMargins(0, 0, 0, 0)
         w.setSpacing(0)
-        w.addWidget(_header())
+        self.b_lang = QPushButton("العربية" if language() == "en" else "English")
+        self.b_lang.clicked.connect(self.switch_language)
+        w.addWidget(_header(self.b_lang))
         w.addWidget(self.tabs, 1)
         w.addWidget(bottom)
         self.setWidget(whole)
@@ -413,6 +437,79 @@ class InundationPanel(QDockWidget):
         self.setMinimumWidth(min(max(360, max(body.minimumSizeHint().width(), results.minimumSizeHint().width()) + 34), 560))
         for box in folds:
             box.setVisible(False)
+
+    # ------------------------------------------------------------ language
+    def switch_language(self):
+        """Rebuild the panel in the other language, keeping what was chosen and the last result."""
+        if self.task is not None or self.proc is not None:
+            self.status.setText(T("انتظر حتى ينتهي العمل الجاري.", "Wait until the current work has finished."))
+            return
+        keep = {"d0": self.d0.date(), "d1": self.d1.date(), "dc": self.dc.date(), "q_date": self.q_date.date(),
+                "release": self.q_release.value(), "syria": self.q_syria.value(), "source": self.q_source.text(),
+                "folder": self.folder.text(), "radar": self.radar(), "by_date": self.r_date.isChecked(),
+                "open": self.b_more.isChecked(), "lang": "ar" if language() == "en" else "en",
+                "pick": (self.dc_pick.currentText(), self.dc_pick.currentData())}
+        set_language(keep["lang"])
+        old = self.widget()
+        self.g_sensor.deleteLater()
+        self.g_compare.deleteLater()
+        self._build()
+        old.deleteLater()
+        self.setWindowTitle(T("تحليل الغمر", "Inundation"))
+        (self.r_s1 if keep["radar"] else self.r_s2).setChecked(True)
+        (self.r_date if keep["by_date"] else self.r_ref).setChecked(True)
+        self.d0.setDate(keep["d0"])
+        self.d1.setDate(keep["d1"])
+        self.dc.setDate(keep["dc"])
+        self.q_date.setDate(keep["q_date"])
+        if keep["pick"][1]:                                  # the comparison image that was chosen after a check
+            self.dc_pick.addItem(*keep["pick"])
+        self.q_release.setValue(keep["release"])
+        self.q_syria.setValue(keep["syria"])
+        self.q_source.setText(keep["source"])
+        self.folder.setText(keep["folder"])
+        self.set_assets(self.asset_ids_kept)
+        if self.rect_wkt or self.start_pt or self.end_pt:
+            self._area_text()
+        if self.results:
+            self._show_result(self.results)
+        self.b_more.setChecked(keep["open"])
+        if self.on_language:
+            self.on_language()
+
+    def _area_text(self):
+        """The line under the area buttons, from what is chosen now."""
+        if self.rect_wkt:
+            u = QgsGeometry.fromWkt(self.rect_wkt)
+            u.transform(self._tr(LL, UTM))
+            inside = self._river().intersection(u)
+            if inside.isEmpty():
+                text = T("المستطيل لا يحوي النهر. ارسمه فوق الفرات.", "The rectangle holds no river. Draw it over the Euphrates.")
+            else:
+                km = f"{inside.length() / 1000:.0f}"
+                text = T(f"المستطيل يقطع {km} كم من النهر تقريباً. يُحلَّل على قطاعات كاملة طولها 10 كم.",
+                         f"The rectangle crosses about {km} km of river. Whole 10 km sections are analysed.")
+        elif self.start_pt and self.end_pt:
+            a, b = sorted((self._chain(self.start_pt), self._chain(self.end_pt)))
+            km = f"{(b - a) / 1000:.0f}"
+            text = T(f"المقطع المحدد: {km} كم تقريباً.", f"Chosen stretch: about {km} km.")
+            if b - a > 40000:
+                text += T(" المقطع طويل، سيأخذ وقتاً أطول.", " It is long, so the run takes longer.")
+        else:
+            text = T("تم تحديد نقطة. حدّد النقطة الثانية على النهر.", "One point is set. Set the second point on the river.")
+        self.area_note.setText(text)
+
+    def _headers(self, radar):
+        return [T("الفترة", "Period"), T("التاريخ", "Date"), T("المدار", "Orbit") if radar else T("الغيوم ٪", "Cloud %"), T("تغطية ٪", "Cover %")]
+
+    @staticmethod
+    def _cloud_note_for(radar):
+        return (T("الرادار لا تحجبه الغيوم. المدار رقم زاوية التصوير.", "Clouds do not block radar. The orbit number is the viewing angle.") if radar
+                else T("الغيوم هي نسبة المشهد كله، لا منطقتك وحدها.", "Cloud is for the whole scene, not only your area."))
+
+    @staticmethod
+    def _assets_text(n):
+        return T(f"طبقات المديرية: {n} مختارة", f"Own layers: {n} chosen") if n else T("طبقات المديرية (اختياري)", "Own layers (optional)")
 
     # ------------------------------------------------------------ the river line
     def _river(self):
@@ -444,7 +541,7 @@ class InundationPanel(QDockWidget):
         near = self._river().nearestPoint(g)
         dist = near.distance(g)
         if dist > FAR_M:
-            self.area_note.setText(f"النقطة تبعد {dist / 1000:.1f} كم عن النهر. انقر أقرب إلى الفرات.")
+            self.area_note.setText(T(f"النقطة تبعد {dist / 1000:.1f} كم عن النهر. انقر أقرب إلى الفرات.", f"That point is {dist / 1000:.1f} km from the river. Click closer to the Euphrates."))
             return False
         ll = self._tr(UTM, LL).transform(near.asPoint())
         self.rect_wkt = None
@@ -475,10 +572,7 @@ class InundationPanel(QDockWidget):
             line = QgsGeometry(part)
             line.transform(self._tr(UTM, self._canvas_crs()))
             self.line_band.setToGeometry(line, None)
-            self.area_note.setText(f"المقطع المحدد: {(b - a) / 1000:.0f} كم تقريباً." +
-                                   (" المقطع طويل، سيأخذ وقتاً أطول." if b - a > 40000 else ""))
-        else:
-            self.area_note.setText("تم تحديد نقطة. حدّد النقطة الثانية على النهر.")
+        self._area_text()
 
     def set_rect(self, rect):
         """rect: QgsRectangle in map coordinates."""
@@ -492,13 +586,7 @@ class InundationPanel(QDockWidget):
             self.canvas.scene().removeItem(m)
         self.markers = []
         self.line_band.reset(QgsWkbTypes.LineGeometry)
-        u = QgsGeometry(g2)
-        u.transform(self._tr(LL, UTM))
-        inside = self._river().intersection(u)
-        if inside.isEmpty():
-            self.area_note.setText("المستطيل لا يحوي النهر. ارسمه فوق الفرات.")
-        else:
-            self.area_note.setText(f"المستطيل يقطع {inside.length() / 1000:.0f} كم من النهر تقريباً. يُحلَّل على قطاعات كاملة طولها 10 كم.")
+        self._area_text()
         self._forget_check()
 
     def clear_area(self):
@@ -508,7 +596,7 @@ class InundationPanel(QDockWidget):
         self.markers = []
         self.line_band.reset(QgsWkbTypes.LineGeometry)
         self.rect_band.reset(QgsWkbTypes.PolygonGeometry)
-        self.area_note.setText("اضغط «نقطة أولى» ثم انقر على النهر.")
+        self.area_note.setText(T("اضغط «نقطة أولى» ثم انقر على النهر.", "Press Point 1, then click on the river."))
         self._forget_check()
 
     def has_area(self):
@@ -522,7 +610,7 @@ class InundationPanel(QDockWidget):
                 self.canvas.unsetMapTool(self.tool)
         self.tool.canvasClicked.connect(clicked)
         self.canvas.setMapTool(self.tool)
-        self.area_note.setText("انقر الآن على النهر في الخريطة.")
+        self.area_note.setText(T("انقر الآن على النهر في الخريطة.", "Now click on the river in the map."))
 
     def _pick_rect(self):
         self.tool = QgsMapToolExtent(self.canvas)
@@ -533,7 +621,7 @@ class InundationPanel(QDockWidget):
                 self.canvas.unsetMapTool(self.tool)
         self.tool.extentChanged.connect(drawn)
         self.canvas.setMapTool(self.tool)
-        self.area_note.setText("اسحب بالفأرة على الخريطة لرسم مستطيل فوق النهر.")
+        self.area_note.setText(T("اسحب بالفأرة على الخريطة لرسم مستطيل فوق النهر.", "Drag on the map to draw a rectangle over the river."))
 
     def _add_map(self):
         from .river_layer import add_bundled_layers, build_start_project
@@ -554,9 +642,11 @@ class InundationPanel(QDockWidget):
         return self.r_s1.isChecked()
 
     def _sensor_changed(self, radar):
-        self.sensor_note.setText("الرادار يرى خلال الغيوم، لكنه قد يحسب الأرض الملساء ماءً. يُقارَن بصور من المدار نفسه؛ "
-                                 "والأفضل «تاريخ معين» (من «المزيد») قريب قبل الغمر، وتُؤخذ معه الصورتان اللتان قبله." if radar else "")
-        self.table.setHorizontalHeaderLabels(["الفترة", "التاريخ", "المدار" if radar else "الغيوم ٪", "تغطية ٪"])
+        self.sensor_note.setText(T("الرادار يرى خلال الغيوم، لكنه قد يحسب الأرض الملساء ماءً. يُقارَن بصور من المدار نفسه؛ "
+                                   "والأفضل «تاريخ معين» (من «المزيد») قريب قبل الغمر، وتُؤخذ معه الصورتان اللتان قبله.",
+                                   "Radar sees through clouds but can read smooth ground as water. It is compared with images of the same orbit; "
+                                   "a chosen date (under More) just before the inundation is best, taken with the two passes before it.") if radar else "")
+        self.table.setHorizontalHeaderLabels(self._headers(radar))
         self._forget_check()
 
     def _compare_changed(self, chosen):
@@ -566,7 +656,8 @@ class InundationPanel(QDockWidget):
         self._forget_check()
 
     def _compare_text(self):
-        self.compare_line.setText("المقارنة: مع تاريخ تختاره." if self.r_date.isChecked() else "المقارنة: مع المرجع الثابت (آب 2026).")
+        self.compare_line.setText(T("المقارنة: مع تاريخ تختاره.", "Compared with: a date you choose.") if self.r_date.isChecked()
+                                  else T("المقارنة: مع المرجع الثابت (آب 2026).", "Compared with: the stored reference (August 2026)."))
 
     def _forget_check(self):
         self.table.setRowCount(0)
@@ -574,7 +665,7 @@ class InundationPanel(QDockWidget):
         self.check_note.setText(self._cloud_note())
 
     def _cloud_note(self):
-        return "الرادار لا تحجبه الغيوم. المدار رقم زاوية التصوير." if self.radar() else "الغيوم هي نسبة المشهد كله، لا منطقتك وحدها."
+        return self._cloud_note_for(self.radar())
 
     @staticmethod
     def _iso(d):
@@ -583,12 +674,12 @@ class InundationPanel(QDockWidget):
     def _problem(self):
         """Why the choices cannot be used yet, or None."""
         if not self.has_area():
-            return "حدّد المنطقة أولاً: نقطتين على النهر، أو مستطيلاً فوقه."
+            return T("حدّد المنطقة أولاً: نقطتين على النهر، أو مستطيلاً فوقه.", "Choose the area first: two points on the river, or a rectangle over it.")
         days = self.d0.date().daysTo(self.d1.date()) + 1
         if days < 1:
-            return "تاريخ البداية بعد تاريخ النهاية."
+            return T("تاريخ البداية بعد تاريخ النهاية.", "The start date is after the end date.")
         if days > MAX_EVENT_DAYS:
-            return f"مدة الغمر أطول من {MAX_EVENT_DAYS} يوماً. قصّرها."
+            return T(f"مدة الغمر أطول من {MAX_EVENT_DAYS} يوماً. قصّرها.", f"The period is longer than {MAX_EVENT_DAYS} days. Shorten it.")
         return None
 
     def _requirements_ok(self):
@@ -638,18 +729,18 @@ class InundationPanel(QDockWidget):
             self.proc.finished.connect(self._checked)
             self.proc.errorOccurred.connect(self._check_failed_to_start)
             self.b_check.setEnabled(False)
-            self.check_note.setText("يبحث عن الصور… (يحتاج إنترنت)")
+            self.check_note.setText(T("يبحث عن الصور… (يحتاج إنترنت)", "Looking for images… (needs internet)"))
             self.proc.start(str(python_executable()), ["-m", "engine.run_cli", str(req_file)])
         except Exception as e:
             self.proc = None
             self.b_check.setEnabled(True)
-            self.check_note.setText(f"تعذر تشغيل الفحص: {e}")
+            self.check_note.setText(T("تعذر تشغيل الفحص: ", "The check could not start: ") + str(e))
 
     def _check_failed_to_start(self, error):
         if error == QProcess.FailedToStart:
             self.proc = None
             self.b_check.setEnabled(True)
-            self.check_note.setText("تعذر تشغيل محرك الفحص.")
+            self.check_note.setText(T("تعذر تشغيل محرك الفحص.", "The check engine could not start."))
 
     def _checked(self, *_):
         out = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
@@ -666,12 +757,12 @@ class InundationPanel(QDockWidget):
                 msg = m
         if msg is None or msg["type"] == "error":
             detail = msg["message"] if msg else err[-300:]
-            self.check_note.setText("فشل الفحص. تأكد من الإنترنت.\n" + detail)
+            self.check_note.setText(T("فشل الفحص. تأكد من الإنترنت.\n", "The check failed. Is the internet on?\n") + detail)
             return
         self.show_dates(msg["dates"])
 
     def show_dates(self, dates):
-        rows = [("الغمر", r) for r in dates.get("event", [])] + [("المقارنة", r) for r in dates.get("compare", [])]
+        rows = [(T("الغمر", "Week"), r) for r in dates.get("event", [])] + [(T("المقارنة", "Compare"), r) for r in dates.get("compare", [])]
         cloud = lambda r: r.get("cloud_pct") or 0.0          # radar passes have no cloud figure
         self.table.setRowCount(len(rows))
         for i, (period, r) in enumerate(rows):
@@ -685,14 +776,15 @@ class InundationPanel(QDockWidget):
         notes = []
         ev = dates.get("event", [])
         if not ev:
-            notes.append("لا توجد صور في أسبوع الغمر. وسّع المدة أو غيّرها.")
+            a, b = f"\u2066{self._iso(self.d0.date())}\u2069", f"\u2066{self._iso(self.d1.date())}\u2069"
+            notes.append(T(f"لا توجد صور بين {a} و {b}. تأكد من السنة، أو وسّع المدة.", f"No images between {a} and {b}. Check the year, or widen the period."))
         elif self.radar():
-            notes.append(f"أسبوع الغمر: {len(ev)} مرور رادار.")
+            notes.append(T(f"أسبوع الغمر: {len(ev)} مرور رادار.", f"Inundation week: {len(ev)} radar passes."))
         elif min(cloud(r) for r in ev) > CLOUDY:
-            notes.append("كل صور أسبوع الغمر غائمة كثيراً. النتيجة قد تكون ناقصة؛ جرّب مدة أطول.")
+            notes.append(T("كل صور أسبوع الغمر غائمة كثيراً. النتيجة قد تكون ناقصة؛ جرّب مدة أطول.", "Every image of the week is very cloudy. The result may be incomplete; try a longer period."))
         else:
             best = min(ev, key=lambda r: (cloud(r), -r["cover_pct"]))
-            notes.append(f"أسبوع الغمر: {len(ev)} تاريخ، أوضحها {best['date']}.")
+            notes.append(T(f"أسبوع الغمر: {len(ev)} تاريخ، أوضحها {best['date']}.", f"Inundation week: {len(ev)} dates, the clearest is {best['date']}."))
         if self.r_date.isChecked():
             cmp_ = dates.get("compare", [])
             chosen = self.dc.date()
@@ -704,7 +796,7 @@ class InundationPanel(QDockWidget):
                 pick = min(clear, key=lambda r: abs(chosen.daysTo(QDate.fromString(r["date"], "yyyy-MM-dd"))))
                 self.dc_pick.setCurrentIndex(self.dc_pick.findData(pick["date"]))
             else:
-                notes.append("لا توجد صور قرب تاريخ المقارنة. غيّر التاريخ.")
+                notes.append(T("لا توجد صور قرب تاريخ المقارنة. غيّر التاريخ.", "No images near the comparison date. Change the date."))
         notes.append(self._cloud_note())
         self.check_note.setText("\n".join(notes))
 
@@ -742,7 +834,7 @@ class InundationPanel(QDockWidget):
     def run_analysis(self):
         problem = self._problem()
         if not problem and self.r_date.isChecked() and not self.dc_pick.currentData():
-            problem = "اضغط «افحص الصور» أولاً واختر صورة المقارنة."
+            problem = T("اضغط «افحص الصور» أولاً واختر صورة المقارنة.", "Press Check images first and choose the comparison image.")
             self.b_more.setChecked(True)                 # the button lives there
         if problem:
             self.status.setText(problem)
@@ -758,10 +850,10 @@ class InundationPanel(QDockWidget):
                 params[d.name()] = d.defaultValue()
         ok, why = alg.checkParameterValues(params, context)
         if not ok:
-            self.status.setText(why)
+            self.status.setText(pick(why))
             return
         fb = _Feedback()
-        fb.said.connect(self.status.setText)
+        fb.said.connect(lambda t: self.status.setText(pick(t)))
         fb.failed.connect(self._failed)
         self.results, self._error = {}, ""
         self.result.clear()
@@ -781,36 +873,38 @@ class InundationPanel(QDockWidget):
         try:
             storage, folder = engine_module("storage"), self._cache_folder()
             size, count = storage.cache_size(folder)
-            text = f"الصور المنزّلة: {storage.human(size)} ({count} ملف)\n\u2066{folder}\u2069"
+            text = T(f"الصور المنزّلة: {storage.human(size)} ({count} ملف)", f"Downloaded images: {storage.human(size)} ({count} files)") + f"\n\u2066{folder}\u2069"
             self.b_clear.setEnabled(count > 0 and self.task is None and self.proc is None)
         except Exception as e:
-            text = f"تعذر قياس الكاش: {e}"
+            text = T("تعذر قياس الكاش: ", "The cache could not be measured: ") + str(e)
         self.cache_note.setText(said + ("\n" if said else "") + text)
 
     def _ask_clear(self, size_text):
         box = QMessageBox(self.iface.mainWindow())
         box.setIcon(QMessageBox.Question)
-        box.setWindowTitle("مسح كاش الصور")
-        box.setText(f"سيُمسح {size_text} من الصور المنزّلة على هذا الحاسوب.\nالنتائج والتقارير لا تتأثر، "
-                    "لكن التشغيل القادم قد ينزّل الصور من جديد.\n\nهل تريد المسح؟")
+        box.setWindowTitle(T("مسح كاش الصور", "Clear the image cache"))
+        box.setText(T(f"سيُمسح {size_text} من الصور المنزّلة على هذا الحاسوب.\nالنتائج والتقارير لا تتأثر، "
+                      "لكن التشغيل القادم قد ينزّل الصور من جديد.\n\nهل تريد المسح؟",
+                      f"{size_text} of downloaded images will be deleted from this computer.\nResults and reports are not touched, "
+                      "but a later run may download the images again.\n\nDelete them?"))
         box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
         box.setDefaultButton(QMessageBox.No)
-        box.button(QMessageBox.Yes).setText("نعم، امسح")
-        box.button(QMessageBox.No).setText("لا")
+        box.button(QMessageBox.Yes).setText(T("نعم، امسح", "Yes, delete"))
+        box.button(QMessageBox.No).setText(T("لا", "No"))
         return box.exec_() == QMessageBox.Yes
 
     def clear_cache(self):
         if self.task is not None or self.proc is not None:
-            self.cache_note.setText("انتظر حتى ينتهي العمل الجاري.")
+            self.cache_note.setText(T("انتظر حتى ينتهي العمل الجاري.", "Wait until the current work has finished."))
             return
         storage, folder = engine_module("storage"), self._cache_folder()
         size, count = storage.cache_size(folder)
         if not count or not self._ask_clear(storage.human(size)):
             return
         freed, removed, kept = storage.clear_cache(folder)
-        said = f"مُسح {storage.human(freed)}."
+        said = T(f"مُسح {storage.human(freed)}.", f"Deleted {storage.human(freed)}.")
         if kept:
-            said += f" بقي {kept} ملفاً مفتوحاً في برنامج آخر."
+            said += T(f" بقي {kept} ملفاً مفتوحاً في برنامج آخر.", f" {kept} files are open in another program and were kept.")
         self._show_cache(said)
 
     def _busy(self, on):
@@ -834,31 +928,35 @@ class InundationPanel(QDockWidget):
 
     def cancel(self):
         if self.task is not None:
-            self.status.setText("يُلغى…")
+            self.status.setText(T("يُلغى…", "Cancelling…"))
             self.task.cancel()
         elif self.proc is not None and self.b_cancel.isEnabled():     # the optical comparison
-            self.status.setText("يُلغى…")
+            self.status.setText(T("يُلغى…", "Cancelling…"))
             self.proc.kill()
 
     def _done(self, successful, results):
         self.task = None
         self._busy(False)
         if not successful or not results or F.O_KM2 not in results:
-            self.status.setText(self._error or "لم يكتمل التشغيل (أُلغي أو تعذر). التفاصيل في سجل QGIS.")
+            self.status.setText(pick(self._error) if self._error else T("لم يكتمل التشغيل (أُلغي أو تعذر). التفاصيل في سجل QGIS.", "The run did not finish (cancelled or failed). See the QGIS log."))
             return
         self.results = dict(results)
         try:
             from processing.gui.Postprocessing import handleAlgorithmResults
             handleAlgorithmResults(self._alg, self._context, self._fb)          # loads the result layers
         except Exception as e:
-            self.status.setText(f"النتائج محفوظة لكن تعذر إضافتها للخريطة: {e}")
+            self.status.setText(T("النتائج محفوظة لكن تعذر إضافتها للخريطة: ", "The results are saved but could not be added to the map: ") + str(e))
         self.bar.setValue(100)
-        self.status.setText("اكتمل.")
+        self.status.setText(T("اكتمل.", "Done."))
         self._radar_result = self._params.get(F.SENSOR) == 1
+        self.tabs.setCurrentIndex(1)                     # to the outputs
+        self._show_result(results)
+
+    def _show_result(self, results):
+        """The result tab of a finished run (also after a change of language)."""
         self.result.setText(self.result_text(results, self._radar_result))
         self.b_confirm.setVisible(self._radar_result)
         self.b_confirm.setEnabled(self._radar_result and bool(results.get(F.O_RUN)))
-        self.tabs.setCurrentIndex(1)                     # to the outputs
         self.b_pdf.setEnabled(bool(results.get(F.O_PDF)))
         self.b_dir.setEnabled(bool(results.get(F.O_RUN)))
         self.b_dash.setEnabled(self._dashboard() is not None)
@@ -876,7 +974,7 @@ class InundationPanel(QDockWidget):
     def _open_kml(self):
         path = self._report_file("مواقع_الغمر.kml")
         if path and not QDesktopServices.openUrl(QUrl.fromLocalFile(path)):
-            self.status.setText("لا يوجد برنامج يفتح KML على هذا الحاسوب. أرسل الملف للموبايل:\n" + path)
+            self.status.setText(T("لا يوجد برنامج يفتح KML على هذا الحاسوب. أرسل الملف للموبايل:\n", "No program here opens KML. Send the file to a phone:\n") + path)
 
     # ------------------------------------------------------------ own layers and priority
     def _assets(self):
@@ -892,7 +990,7 @@ class InundationPanel(QDockWidget):
     def set_assets(self, ids):
         self.asset_ids = list(ids)
         n = len(self._assets())
-        self.b_assets.setText(f"طبقات المديرية: {n} مختارة" if n else "طبقات المديرية (اختياري) · Own layers")
+        self.b_assets.setText(self._assets_text(n))
 
     def recompute_priority(self):
         """Rank the places of the current result again with the chosen layers, without repeating the analysis."""
@@ -905,10 +1003,10 @@ class InundationPanel(QDockWidget):
             req = {"priority": str(run_dir), "assets": export(self._assets(), folder)}
             req_file = folder / "priority.json"
             req_file.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
-            self._start_after_run(req_file, "يعيد حساب الأولوية…")
+            self._start_after_run(req_file, T("يعيد حساب الأولوية…", "Recalculating priority…"))
         except Exception as e:
             self.proc = None
-            self._rank_done(f"تعذر حساب الأولوية: {e}")
+            self._rank_done(T("تعذر حساب الأولوية: ", "Priority could not be calculated: ") + str(e))
 
     def confirm_radar(self):
         """Compare the current radar result with the first clear optical pictures after its date."""
@@ -918,11 +1016,11 @@ class InundationPanel(QDockWidget):
         try:
             req_file = Path(tempfile.mkdtemp(prefix="efm_confirm_")) / "confirm.json"
             req_file.write_text(json.dumps({"confirm": str(run_dir)}, ensure_ascii=False), encoding="utf-8")
-            self._start_after_run(req_file, "يقارن بالصور البصرية… قد ينزّل صوراً.")
+            self._start_after_run(req_file, T("يقارن بالصور البصرية… قد ينزّل صوراً.", "Comparing with optical images… may download some."))
             self.b_cancel.setEnabled(True)
         except Exception as e:
             self.proc = None
-            self._rank_done(f"تعذرت المقارنة: {e}")
+            self._rank_done(T("تعذرت المقارنة: ", "The comparison failed: ") + str(e))
 
     def _start_after_run(self, req_file, message):
         root = engine_root()
@@ -967,7 +1065,7 @@ class InundationPanel(QDockWidget):
     def _rank_failed_to_start(self, error):
         if error == QProcess.FailedToStart:
             self.proc = None
-            self._rank_done("تعذر تشغيل المحرك.")
+            self._rank_done(T("تعذر تشغيل المحرك.", "The engine could not start."))
 
     def _ranked(self, *_):
         out = (getattr(self, "_output", b"") + bytes(self.proc.readAllStandardOutput())).decode("utf-8", "replace")
@@ -982,10 +1080,10 @@ class InundationPanel(QDockWidget):
             if m.get("type") in ("result", "error"):
                 msg = m
         if msg is None or msg["type"] == "error":
-            self._rank_done("لم يكتمل.\n" + (msg["message"] if msg else err[-300:]))
+            self._rank_done(T("لم يكتمل.\n", "It did not finish.\n") + (msg["message"] if msg else err[-300:]))
             return
         c = msg["counts"]
-        text = f"الأولوية: {c['high']} عالية، {c['medium']} متوسطة، {c['low']} منخفضة."
+        text = T(f"الأولوية: {c['high']} عالية، {c['medium']} متوسطة، {c['low']} منخفضة.", f"Priority: {c['high']} high, {c['medium']} medium, {c['low']} low.")
         checked = self._comparison(msg["run_dir"])
         if checked:
             text = checked + "\n" + text
@@ -998,9 +1096,9 @@ class InundationPanel(QDockWidget):
             else:
                 pdf = report_layout.add_and_export(QgsProject.instance(), run_dir, msg["summary"])["pdf"]
                 if not pdf:
-                    text += "\nلم يُحدَّث ملف PDF. أغلقه إن كان مفتوحاً ثم أعد المحاولة."
+                    text += T("\nلم يُحدَّث ملف PDF. أغلقه إن كان مفتوحاً ثم أعد المحاولة.", "\nThe PDF was not updated. Close it if it is open and try again.")
         except Exception as e:
-            text += f"\nلم يُحدَّث ملف PDF: {e}"
+            text += T("\nلم يُحدَّث ملف PDF: ", "\nThe PDF was not updated: ") + str(e)
         self._rank_done(text)
 
     def _print_map(self):
@@ -1017,13 +1115,22 @@ class InundationPanel(QDockWidget):
     def _comparison(run_dir):
         """The engine's sentence on how a radar result compares with the optical pictures, if it was made."""
         try:
-            return json.loads((Path(run_dir) / "report" / "confirm.json").read_text(encoding="utf-8"))["text"]
+            d = json.loads((Path(run_dir) / "report" / "confirm.json").read_text(encoding="utf-8"))
+            if language() != "en":
+                return d["text"]
+            if not d.get("dates"):
+                return "Radar result: no clear optical image after its date yet. Confirm again later."
+            when = ", ".join(d["dates"])
+            if d.get("seen_pct", 0) < 50:
+                return f"Radar result: the images of {when} show only {d.get('seen_pct', 0):.0f}% of its area, not enough to confirm."
+            return f"Radar compared with optical images ({when}): {d['seen_pct']:.0f}% of it seen without cloud, {d['water_pct']:.0f}% of that is water."
         except (OSError, ValueError, KeyError, TypeError):
             return ""
 
     @staticmethod
     def result_text(results, radar=False):
-        text = f"المساحة المغمورة حديثاً: {results[F.O_KM2]:.3f} كم² ({results[F.O_DUNAM]:.0f} دونم)"
+        km2, dunam = f"{results[F.O_KM2]:.3f}", f"{results[F.O_DUNAM]:.0f}"
+        text = T(f"المساحة المغمورة حديثاً: {km2} كم² ({dunam} دونم)", f"Newly inundated area: {km2} km² ({dunam} dunam)")
         try:
             with open(results[F.O_CSV], encoding="utf-8-sig", newline="") as f:
                 rows = list(csv.DictReader(f))
@@ -1031,23 +1138,24 @@ class InundationPanel(QDockWidget):
             missed = [r for r in sections if r.get("status") != "ok"]
             if missed:          # they are left out of the totals, so say it plainly
                 km = sum(float(r["actual_length_km"]) for r in missed)
-                what = "صورة رادار" if radar else "صورة صافية"
-                text += f"\nتنبيه: {len(missed)} من {len(sections)} قطاعات ({km:.0f} كم) ما بيها {what}، وهي خارج الحساب."
+                what = T("صورة رادار" if radar else "صورة صافية", "radar image" if radar else "clear image")
+                text += T(f"\nتنبيه: {len(missed)} من {len(sections)} قطاعات ({km:.0f} كم) ما بيها {what}، وهي خارج الحساب.",
+                          f"\nWarning: {len(missed)} of {len(sections)} sections ({km:.0f} km) have no {what} and are not counted.")
             total = next(r for r in rows if r["segment_id"] == "CORRIDOR")
             seen = float(total["valid_coverage_pct_filled"])
-            text += f"\nالرصد الواضح للقطاعات المحسوبة: {seen:.1f}٪"
+            text += T(f"\nالرصد الواضح للقطاعات المحسوبة: {seen:.1f}٪", f"\nClearly observed, counted sections: {seen:.1f}%")
             if seen < 99.5:
-                text += " (الرقم حد أدنى، جزء من المنطقة ما انشاف)"
+                text += T(" (الرقم حد أدنى، جزء من المنطقة ما انشاف)", " (a minimum: part of the area was not seen)")
         except Exception:
             pass
         if radar:
             checked = InundationPanel._comparison(results.get(F.O_RUN))
-            text += "\n" + (checked or "نتيجة رادار: راجع البقع قبل اعتمادها (الأرض الملساء قد تظهر ماءً).")
-        return text + "\nتقدير من الصور، غير متحقق ميدانياً."
+            text += "\n" + (checked or T("نتيجة رادار: راجع البقع قبل اعتمادها (الأرض الملساء قد تظهر ماءً).", "Radar result: review the patches before approving (smooth ground can look like water)."))
+        return text + T("\nتقدير من الصور، غير متحقق ميدانياً.", "\nEstimated from images, not field-verified.")
 
     # ------------------------------------------------------------ misc
     def _browse(self):
-        d = QFileDialog.getExistingDirectory(self, "مجلد حفظ النتائج", self.folder.text())
+        d = QFileDialog.getExistingDirectory(self, T("مجلد حفظ النتائج", "Results folder"), self.folder.text())
         if d:
             self.folder.setText(d)
 

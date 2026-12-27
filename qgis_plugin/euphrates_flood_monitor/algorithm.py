@@ -17,6 +17,7 @@ from qgis.PyQt.QtCore import QCoreApplication, QDate, QDateTime, QTime
 
 from . import styling
 from .engine_loader import engine_module, engine_root, python_executable, subprocess_env
+from .i18n import T
 
 METHODS = ["turbid", "ndwi", "mndwi", "awei_nsh", "awei_sh", "majority"]
 METHOD_LABELS = ["Turbid-aware (default) | الافتراضي: يلتقط المياه العكرة", "NDWI only | NDWI فقط", "MNDWI (uses 20 m SWIR)",
@@ -298,18 +299,22 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
             mins = n * 1.5
             t = f"{mins / 60:.1f} ساعة" if mins >= 90 else f"{mins:.0f} دقيقة"
             mode = self.parameterAsEnum(parameters, self.MODE, context)
-            what = "المقطع الذي حددته طويل."
+            what = T("المقطع الذي حددته طويل.", "The stretch you chose is long.")
             box = QMessageBox(QApplication.activeWindow())
             box.setIcon(QMessageBox.Question)
-            box.setWindowTitle("تحليل مقطع طويل")
-            box.setText(what + "\n\n" + f"الطول التقريبي: {km:.0f} كم ({n} قطاعاً).\n"
+            box.setWindowTitle(T("تحليل مقطع طويل", "Long stretch"))
+            box.setText(what + "\n\n" + T(f"الطول التقريبي: {km:.0f} كم ({n} قطاعاً).\n"
                         "سيُحلَّل على أجزاء (40 كم لكل جزء) ثم يُدمج في تقرير عربي واحد كامل.\n"
                         f"الزمن المتوقع: نحو {t} (أسرع عند توفر الصور المخزّنة). لا تُغلق QGIS ولا تُدخل الحاسوب في السكون.\n\n"
-                        "هل تريد المتابعة؟")
+                        "هل تريد المتابعة؟",
+                        f"About {km:.0f} km ({n} sections).\n"
+                        "It is analysed in parts of 40 km and merged into one Arabic report.\n"
+                        f"Expected time: about {t.replace('دقيقة', 'minutes').replace('ساعة', 'hours')} (faster with stored images). "
+                        "Keep QGIS open and the computer awake.\n\nContinue?"))
             box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
             box.setDefaultButton(QMessageBox.No)
-            box.button(QMessageBox.Yes).setText("نعم، تابع")
-            box.button(QMessageBox.No).setText("لا، ألغِ")
+            box.button(QMessageBox.Yes).setText(T("نعم، تابع", "Yes, continue"))
+            box.button(QMessageBox.No).setText(T("لا، ألغِ", "No, cancel"))
             if box.exec() != QMessageBox.Yes:
                 feedback.reportError("Cancelled by the user before the run. | أُلغي التشغيل.", False)
                 return False

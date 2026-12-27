@@ -13,9 +13,11 @@ from qgis.gui import QgsMapTool, QgsMapToolEmitPoint, QgsRubberBand
 from qgis.PyQt.QtCore import QDateTime, QProcess, QProcessEnvironment, Qt, QUrl
 from qgis.PyQt.QtGui import QColor, QDesktopServices
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDockWidget, QFileDialog, QHeaderView, QLabel,
-                                 QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                                 QLineEdit, QMessageBox, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                  QWidget)
 
+from .widgets import ListBox, NumberBox
+from .i18n import T, direction
 from .algorithm import default_output_dir
 from .engine_loader import engine_root, python_executable, subprocess_env
 
@@ -23,8 +25,10 @@ UTM = "EPSG:32638"
 DUNAM = 2500.0
 FAR_M = 300
 LAYER_NAME = "مراجعة الغمر · Review"
-REASONS = ["رمل أو أرض ملساء", "ظل غيم أو تضاريس", "بناية أو سقف", "حقل مسقي أو حوض", "قناة أو بحيرة دائمة", "سبب آخر"]
-STATE_AR = {"kept": "مقبولة", "far": "للمراجعة", "removed": "محذوفة", "added": "مضافة"}
+# the Arabic word is what is saved in the review file and printed in the Arabic report
+REASONS = [("رمل أو أرض ملساء", "Sand or smooth ground"), ("ظل غيم أو تضاريس", "Cloud or terrain shadow"), ("بناية أو سقف", "Building or roof"),
+           ("حقل مسقي أو حوض", "Irrigated field or basin"), ("قناة أو بحيرة دائمة", "Canal or permanent lake"), ("سبب آخر", "Other reason")]
+STATES = {"kept": ("مقبولة", "Kept"), "far": ("للمراجعة", "Check"), "removed": ("محذوفة", "Removed"), "added": ("مضافة", "Added")}
 ORDER = {"far": 0, "added": 1, "kept": 2, "removed": 3}
 
 
@@ -67,7 +71,7 @@ class _DrawPolygon(QgsMapTool):
 
 class ReviewDock(QDockWidget):
     def __init__(self, iface, parent=None):
-        super().__init__("مراجعة النتيجة · Review", parent)
+        super().__init__(T("مراجعة النتيجة", "Review"), parent)
         self.setObjectName("EuphratesReviewDock")
         self.iface, self.canvas = iface, iface.mapCanvas()
         self.run_dir = None
@@ -81,17 +85,17 @@ class ReviewDock(QDockWidget):
     # ------------------------------------------------------------ layout
     def _build(self):
         body = QWidget()
-        body.setLayoutDirection(Qt.RightToLeft)
+        body.setLayoutDirection(direction())
         v = QVBoxLayout(body)
 
-        b = QPushButton("افتح نتيجة محفوظة… · Open a run")
+        b = QPushButton(T("افتح نتيجة محفوظة…", "Open a saved result…"))
         b.clicked.connect(self._choose)
         v.addWidget(b)
-        self.run_label = self._note("لا توجد نتيجة مفتوحة.")
+        self.run_label = self._note(T("لا توجد نتيجة مفتوحة.", "No result is open."))
         v.addWidget(self.run_label)
 
-        v.addWidget(QLabel("علّم ما يبعد عن النهر أكثر من:"))
-        self.far = QSpinBox()
+        v.addWidget(QLabel(T("علّم ما يبعد عن النهر أكثر من:", "Mark patches farther from the river than:")))
+        self.far = NumberBox()
         self.far.setRange(50, 3000)
         self.far.setSingleStep(50)
         self.far.setValue(FAR_M)
@@ -99,12 +103,12 @@ class ReviewDock(QDockWidget):
         self.far.setLayoutDirection(Qt.LeftToRight)
         self.far.valueChanged.connect(self._threshold_changed)
         v.addWidget(self.far)
-        self.only_far = QCheckBox("اعرض فقط التي تحتاج مراجعة")
+        self.only_far = QCheckBox(T("اعرض فقط التي تحتاج مراجعة", "Show only those to check"))
         self.only_far.toggled.connect(lambda _: self.refresh())
         v.addWidget(self.only_far)
 
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["دونم", "البعد م", "الحالة"])
+        self.table.setHorizontalHeaderLabels([T("دونم", "Dunam"), T("البعد م", "Distance m"), T("الحالة", "State")])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)      # the columns share the width, no side scrolling
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table.verticalHeader().setVisible(False)
@@ -115,22 +119,23 @@ class ReviewDock(QDockWidget):
         self.table.itemSelectionChanged.connect(self._show_selected)
         v.addWidget(self.table, 1)
 
-        self.b_pick = QPushButton("اختر من الخريطة · Pick on map")
+        self.b_pick = QPushButton(T("اختر من الخريطة", "Pick on the map"))
         self.b_pick.clicked.connect(self._pick)
         v.addWidget(self.b_pick)
-        v.addWidget(QLabel("سبب الحذف:"))
-        self.reason = QComboBox()
-        self.reason.addItems(REASONS)
+        v.addWidget(QLabel(T("سبب الحذف:", "Reason for removing:")))
+        self.reason = ListBox()
+        for ar, en in REASONS:
+            self.reason.addItem(T(ar, en), ar)
         self.reason.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.reason.setMinimumContentsLength(12)
         v.addWidget(self.reason)
-        self.b_remove = QPushButton("احذف المحدد")
+        self.b_remove = QPushButton(T("احذف المحدد", "Remove selected"))
         self.b_remove.clicked.connect(self.remove_selected)
         v.addWidget(self.b_remove)
-        self.b_restore = QPushButton("استرجع المحدد · Restore")
+        self.b_restore = QPushButton(T("استرجع المحدد", "Restore selected"))
         self.b_restore.clicked.connect(self.restore_selected)
         v.addWidget(self.b_restore)
-        self.b_draw = QPushButton("ارسم مساحة غمر ناقصة · Draw")
+        self.b_draw = QPushButton(T("ارسم مساحة غمر ناقصة", "Draw a missing area"))
         self.b_draw.clicked.connect(self._draw)
         v.addWidget(self.b_draw)
 
@@ -139,29 +144,29 @@ class ReviewDock(QDockWidget):
         self.totals.setStyleSheet("font-weight:bold;")
         v.addWidget(self.totals)
 
-        v.addWidget(self._note("اسم المراجع (يظهر في التقرير):"))
+        v.addWidget(self._note(T("اسم المراجع (يظهر في التقرير):", "Reviewer name (shown in the report):")))
         self.reviewer = QLineEdit(QgsSettings().value("euphratesflood/reviewer", ""))
         v.addWidget(self.reviewer)
-        self.b_approve = QPushButton("اعتمد وأطلع التقرير · Approve")
+        self.b_approve = QPushButton(T("اعتمد وأطلع التقرير", "Approve and make the report"))
         self.b_approve.setStyleSheet("font-weight:bold; padding:7px;")
         self.b_approve.clicked.connect(self.approve)
         v.addWidget(self.b_approve)
         self.status = self._note()
         v.addWidget(self.status)
-        self.b_pdf = QPushButton("التقرير المعتمد PDF")
+        self.b_pdf = QPushButton(T("التقرير المعتمد PDF", "Approved PDF report (Arabic)"))
         self.b_pdf.clicked.connect(lambda: self._open(self.pdf))
         self.b_pdf.setEnabled(False)
         v.addWidget(self.b_pdf)
-        self.b_folder = QPushButton("مجلد المراجعة")
+        self.b_folder = QPushButton(T("مجلد المراجعة", "Review folder"))
         self.b_folder.clicked.connect(lambda: self._open(self.run_dir / "review" if self.run_dir else None))
         v.addWidget(self.b_folder)
-        self.b_map = QPushButton("طباعة خريطة A3 / A4 · Print map")
+        self.b_map = QPushButton(T("طباعة خريطة A3 / A4", "Print an A3 / A4 map"))
         self.b_map.clicked.connect(self._print_map)
         v.addWidget(self.b_map)
 
         scroll = QScrollArea()                       # a low laptop screen scrolls instead of squeezing the table
         scroll.setWidgetResizable(True)
-        scroll.setLayoutDirection(Qt.RightToLeft)
+        scroll.setLayoutDirection(direction())
         scroll.setWidget(body)
         self.setWidget(scroll)
         self.setMinimumWidth(400)
@@ -185,7 +190,7 @@ class ReviewDock(QDockWidget):
 
     # ------------------------------------------------------------ open a run
     def _choose(self):
-        d = QFileDialog.getExistingDirectory(self, "اختر مجلد النتيجة (يبدأ عادة بـ flood_)", default_output_dir())
+        d = QFileDialog.getExistingDirectory(self, T("اختر مجلد النتيجة (يبدأ عادة بـ flood_)", "Choose a result folder (usually starts with flood_)"), default_output_dir())
         if d:
             self.open_run(d)
 
@@ -199,12 +204,12 @@ class ReviewDock(QDockWidget):
         self.table.setRowCount(0)
         self.totals.clear()
         self.run_label.setText(self.run_dir.name)
-        self.status.setText("يجهّز البقع للمراجعة…")
+        self.status.setText(T("يجهّز البقع للمراجعة…", "Preparing the patches…"))
         self._engine({"review": "prepare", "run_dir": str(self.run_dir)}, self._prepared)
 
     def _prepared(self, msg):
         self.load(msg["review"])
-        self.status.setText("اختر البقع الغلط واحذفها، ثم اعتمد. الحذف قابل للاسترجاع.")
+        self.status.setText(T("اختر البقع الغلط واحذفها، ثم اعتمد. الحذف قابل للاسترجاع.", "Select wrong patches and remove them, then approve. Removing can be undone."))
 
     def load(self, gpkg):
         """Show the review file on the map and in the table."""
@@ -213,7 +218,7 @@ class ReviewDock(QDockWidget):
             project.removeMapLayer(self.layer_id)
         layer = QgsVectorLayer(f"{gpkg}|layername=patches", LAYER_NAME, "ogr")
         if not layer.isValid():
-            self.status.setText("تعذر فتح ملف المراجعة.")
+            self.status.setText(T("تعذر فتح ملف المراجعة.", "The review file could not be opened."))
             return
         self.run_dir = Path(gpkg).parents[1]
         self.run_label.setText(self.run_dir.name)
@@ -226,7 +231,7 @@ class ReviewDock(QDockWidget):
     def layer(self):
         layer = QgsProject.instance().mapLayer(self.layer_id) if self.layer_id else None
         if layer is None:
-            self.status.setText("طبقة المراجعة انحذفت من المشروع. افتح النتيجة من جديد.")
+            self.status.setText(T("طبقة المراجعة انحذفت من المشروع. افتح النتيجة من جديد.", "The review layer was removed from the project. Open the result again."))
         return layer
 
     def _style(self, layer):
@@ -236,7 +241,7 @@ class ReviewDock(QDockWidget):
                  "far": {"color": "250,204,21,110", "outline_color": "126,34,206", "outline_width": "1.1"},
                  "removed": {"color": "0,0,0,0", "outline_color": "100,116,139", "outline_width": "0.5", "outline_style": "dash"},
                  "added": {"color": "22,163,74,120", "outline_color": "22,101,52", "outline_width": "0.6"}}
-        cats = [QgsRendererCategory(k, QgsFillSymbol.createSimple(p), STATE_AR[k]) for k, p in looks.items()]
+        cats = [QgsRendererCategory(k, QgsFillSymbol.createSimple(p), T(*STATES[k])) for k, p in looks.items()]
         layer.setRenderer(QgsCategorizedSymbolRenderer(expr, cats))
         layer.triggerRepaint()
 
@@ -267,8 +272,11 @@ class ReviewDock(QDockWidget):
         self._rows = []
         for i, (state, f) in enumerate(shown):
             dist = "-" if f["source"] == "manual" else f"{f['dist_m']:.0f}"
-            why = f"سبب الحذف: {f['reason']}" if state == "removed" and f["reason"] else ""
-            for j, text in enumerate((f"{f['area_m2'] / DUNAM:,.1f}", dist, STATE_AR[state])):
+            why = ""
+            if state == "removed" and f["reason"]:
+                shown_reason = T(f["reason"], dict(REASONS).get(f["reason"], f["reason"]))
+                why = T("سبب الحذف: ", "Removed: ") + shown_reason
+            for j, text in enumerate((f"{f['area_m2'] / DUNAM:,.1f}", dist, T(*STATES[state]))):
                 it = QTableWidgetItem(text)
                 it.setTextAlignment(Qt.AlignCenter)
                 it.setToolTip(why or text)
@@ -293,8 +301,9 @@ class ReviewDock(QDockWidget):
                 extra = extra.difference(QgsGeometry.unaryUnion(kept))
             added = max(extra.area(), 0.0)
         far = sum(1 for s, _ in rows if s == "far")
-        self.totals.setText(f"الآلي: {auto / DUNAM:,.0f} دونم\nالمحذوف: {removed / DUNAM:,.0f}   ·   المضاف: {added / DUNAM:,.0f}\n"
-                            f"بعد المراجعة: {(auto - removed + added) / DUNAM:,.0f} دونم\nتحتاج مراجعة: {far} بقعة")
+        a, r, d, left = (f"{v / DUNAM:,.0f}" for v in (auto, removed, added, auto - removed + added))
+        self.totals.setText(T(f"الآلي: {a} دونم\nالمحذوف: {r}   ·   المضاف: {d}\nبعد المراجعة: {left} دونم\nتحتاج مراجعة: {far} بقعة",
+                              f"Automatic: {a} dunam\nRemoved: {r}   ·   Added: {d}\nAfter review: {left} dunam\nTo check: {far} patches"))
 
     def selected_ids(self):
         return [self._rows[i.row()] for i in self.table.selectionModel().selectedRows()]
@@ -331,7 +340,7 @@ class ReviewDock(QDockWidget):
         values = {idx["status"]: status, idx["reason"]: reason, idx["reviewer"]: self.reviewer.text().strip(), idx["changed"]: now}
         ok = layer.dataProvider().changeAttributeValues({i: dict(values) for i in ids})
         if not ok:
-            self.status.setText("تعذر حفظ التغيير في ملف المراجعة.")
+            self.status.setText(T("تعذر حفظ التغيير في ملف المراجعة.", "The change could not be saved in the review file."))
         self.pdf = None                      # the approved report no longer matches
         self.b_pdf.setEnabled(False)
         layer.triggerRepaint()
@@ -341,24 +350,24 @@ class ReviewDock(QDockWidget):
     def remove_selected(self):
         ids = self.selected_ids()
         if not ids:
-            self.status.setText("حدّد بقعة من الجدول أو من الخريطة أولاً.")
+            self.status.setText(T("حدّد بقعة من الجدول أو من الخريطة أولاً.", "Select a patch in the table or on the map first."))
             return
-        if self._set_status(ids, "removed", self.reason.currentText()):
-            self.status.setText(f"حُذفت {len(ids)} بقعة. تكدر تسترجعها.")
+        if self._set_status(ids, "removed", self.reason.currentData()):
+            self.status.setText(T(f"حُذفت {len(ids)} بقعة. تكدر تسترجعها.", f"Removed {len(ids)} patches. You can restore them."))
 
     def restore_selected(self):
         ids = self.selected_ids()
         if not ids:
-            self.status.setText("حدّد بقعة محذوفة من الجدول أولاً.")
+            self.status.setText(T("حدّد بقعة محذوفة من الجدول أولاً.", "Select a removed patch in the table first."))
             return
         if self._set_status(ids, "kept", ""):
-            self.status.setText(f"استرجعت {len(ids)} بقعة.")
+            self.status.setText(T(f"استرجعت {len(ids)} بقعة.", f"Restored {len(ids)} patches."))
 
     def _pick(self):
         self.tool = QgsMapToolEmitPoint(self.canvas)
         self.tool.canvasClicked.connect(lambda p, button: self.pick_at(p))
         self.canvas.setMapTool(self.tool)
-        self.status.setText("انقر على بقعة في الخريطة.")
+        self.status.setText(T("انقر على بقعة في الخريطة.", "Click a patch on the map."))
 
     def pick_at(self, map_point):
         layer = self.layer()
@@ -371,7 +380,7 @@ class ReviewDock(QDockWidget):
         g = QgsGeometry.fromPointXY(p)
         hits = sorted((f.geometry().distance(g), f.id()) for f in layer.getFeatures())
         if not hits or hits[0][0] > tolerance or hits[0][1] not in self._rows:
-            self.status.setText("ماكو بقعة بهذا المكان.")
+            self.status.setText(T("ماكو بقعة بهذا المكان.", "There is no patch here."))
             return False
         self.table.selectRow(self._rows.index(hits[0][1]))
         return True
@@ -380,7 +389,7 @@ class ReviewDock(QDockWidget):
         if self.draw_tool is None:
             self.draw_tool = _DrawPolygon(self.canvas, self.add_area)
         self.canvas.setMapTool(self.draw_tool)
-        self.status.setText("انقر زوايا المساحة، ثم زر الفأرة الأيمن للإنهاء. Esc للإلغاء.")
+        self.status.setText(T("انقر زوايا المساحة، ثم زر الفأرة الأيمن للإنهاء. Esc للإلغاء.", "Click the corners, then right-click to finish. Esc cancels."))
 
     def add_area(self, map_geometry):
         """map_geometry: a polygon in map coordinates, drawn by the reviewer."""
@@ -391,7 +400,7 @@ class ReviewDock(QDockWidget):
         g.transform(QgsCoordinateTransform(self.canvas.mapSettings().destinationCrs(), layer.crs(), QgsProject.instance()))
         g = g.makeValid()
         if g.isEmpty() or g.area() <= 0:
-            self.status.setText("المساحة المرسومة غير صالحة. ارسمها من جديد.")
+            self.status.setText(T("المساحة المرسومة غير صالحة. ارسمها من جديد.", "The drawn area is not valid. Draw it again."))
             return False
         g.convertToMultiType()
         f = QgsFeature(layer.fields())
@@ -406,7 +415,7 @@ class ReviewDock(QDockWidget):
         self.pdf = None
         self.b_pdf.setEnabled(False)
         self.refresh()
-        self.status.setText("أضيفت المساحة." if ok else "تعذر حفظ المساحة.")
+        self.status.setText(T("أضيفت المساحة.", "Area added.") if ok else T("تعذر حفظ المساحة.", "The area could not be saved."))
         return ok
 
     # ------------------------------------------------------------ approve
@@ -416,23 +425,23 @@ class ReviewDock(QDockWidget):
             return
         name = self.reviewer.text().strip()
         if not name:
-            self.status.setText("اكتب اسم المراجع أولاً.")
+            self.status.setText(T("اكتب اسم المراجع أولاً.", "Type the reviewer name first."))
             return
         far = sum(1 for f in layer.getFeatures() if self.state_of(f) == "far")
-        if far and not self._confirm(f"بقيت {far} بقعة بعيدة عن النهر لم تُحذف، وتُعتبر مقبولة. تتابع الاعتماد؟"):
+        if far and not self._confirm(T(f"بقيت {far} بقعة بعيدة عن النهر لم تُحذف، وتُعتبر مقبولة. تتابع الاعتماد؟", f"{far} patches far from the river are still there and will count as accepted. Approve anyway?")):
             return
         QgsSettings().setValue("euphratesflood/reviewer", name)
-        self.status.setText("يحسب النتيجة المعتمدة ويطلع التقرير…")
+        self.status.setText(T("يحسب النتيجة المعتمدة ويطلع التقرير…", "Calculating the approved result and the report…"))
         self._enable(False)
         self._engine({"review": "approve", "run_dir": str(self.run_dir), "reviewer": name, "far_m": self.far.value()}, self._approved)
 
     def _confirm(self, text):
-        return QMessageBox.question(self, "اعتماد النتيجة", text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+        return QMessageBox.question(self, T("اعتماد النتيجة", "Approve the result"), text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
 
     def _approved(self, msg):
         self._enable(True)
-        text = (f"اعتُمدت: {msg['approved_m2'] / DUNAM:,.0f} دونم "
-                f"(الآلي {msg['auto_m2'] / DUNAM:,.0f}، حُذف {msg['removed_m2'] / DUNAM:,.0f}، أُضيف {msg['added_m2'] / DUNAM:,.0f}).")
+        ok, a, r, d = (f"{msg[k] / DUNAM:,.0f}" for k in ("approved_m2", "auto_m2", "removed_m2", "added_m2"))
+        text = T(f"اعتُمدت: {ok} دونم (الآلي {a}، حُذف {r}، أُضيف {d}).", f"Approved: {ok} dunam (automatic {a}, removed {r}, added {d}).")
         try:
             from . import report_layout
             out = report_layout.add_and_export(QgsProject.instance(), self.run_dir / "review", msg["summary"],
@@ -440,9 +449,9 @@ class ReviewDock(QDockWidget):
             self.pdf = out["pdf"]
             self.b_pdf.setEnabled(bool(self.pdf))
             if not self.pdf:
-                text += "\nتعذر تصدير PDF؛ افتح التخطيط من Layout Manager."
+                text += T("\nتعذر تصدير PDF؛ افتح التخطيط من Layout Manager.", "\nThe PDF could not be exported; open the layout from the Layout Manager.")
         except Exception as e:
-            text += f"\nالأرقام محفوظة لكن تعذر إخراج PDF: {e}"
+            text += T("\nالأرقام محفوظة لكن تعذر إخراج PDF: ", "\nThe figures are saved but the PDF failed: ") + str(e)
         self.status.setText(text)
 
     # ------------------------------------------------------------ engine process
@@ -462,12 +471,12 @@ class ReviewDock(QDockWidget):
             self.proc.start(str(python_executable()), ["-m", "engine.run_cli", str(req)])
         except Exception as e:
             self.proc = None
-            self.status.setText(f"تعذر تشغيل المحرك: {e}")
+            self.status.setText(T("تعذر تشغيل المحرك: ", "The engine could not start: ") + str(e))
 
     def _not_started(self, error):
         if error == QProcess.FailedToStart:
             self.proc = None
-            self.status.setText("تعذر تشغيل المحرك.")
+            self.status.setText(T("تعذر تشغيل المحرك.", "The engine could not start."))
 
     def _finished(self, done):
         out = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")

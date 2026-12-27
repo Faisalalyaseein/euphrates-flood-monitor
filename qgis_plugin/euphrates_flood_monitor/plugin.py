@@ -68,10 +68,18 @@ class EuphratesFloodPlugin:
     def show_panel(self):
         if self.panel is None:
             from .panel import InundationPanel
-            self.panel = InundationPanel(self.iface, self.open_dialog, self.iface.mainWindow(), self.show_review)
+            self.panel = InundationPanel(self.iface, self.open_dialog, self.iface.mainWindow(), self.show_review, self._drop_review)
             self.iface.addDockWidget(Qt.RightDockWidgetArea, self.panel)
         self.panel.show()
         self.panel.raise_()
+
+    def _drop_review(self):
+        """The language changed: the review screen is built again the next time it is opened."""
+        if self.review:
+            self.review.cleanup()
+            self.iface.removeDockWidget(self.review)
+            self.review.deleteLater()
+            self.review = None
 
     def show_review(self, run_dir=None):
         if self.review is None:

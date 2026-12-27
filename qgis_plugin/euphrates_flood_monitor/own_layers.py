@@ -9,6 +9,7 @@ from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem, QVBoxLayout
 
 from .engine_loader import engine_root
+from .i18n import T, direction
 
 OWN_FILES = ("flood_change.gpkg", "review.gpkg", "approved.gpkg", "priority_sites.gpkg")
 
@@ -31,12 +32,14 @@ def candidates(project=None):
 class LayersDialog(QDialog):
     def __init__(self, parent, chosen):
         super().__init__(parent)
-        self.setWindowTitle("طبقات المديرية · Own layers")
-        self.setLayoutDirection(Qt.RightToLeft)
+        self.setWindowTitle(T("طبقات المديرية", "Own layers"))
+        self.setLayoutDirection(direction())
         self.resize(380, 340)
         v = QVBoxLayout(self)
-        note = QLabel("اختر طبقات المنشآت المهمة (مضخات، سداد، طرق، جسور). الموقع الذي يصل الغمر إلى قربها يصير أولوية عالية. "
-                      "تُنسخ الطبقات إلى مجلد النتيجة على هذا الحاسوب.")
+        note = QLabel(T("اختر طبقات المنشآت المهمة (مضخات، سداد، طرق، جسور). الموقع الذي يصل الغمر إلى قربها يصير أولوية عالية. "
+                        "تُنسخ الطبقات إلى مجلد النتيجة على هذا الحاسوب.",
+                        "Choose your important layers (pumps, levees, roads, bridges). A place where inundation comes near them becomes high priority. "
+                        "The layers are copied into the result folder on this computer."))
         note.setWordWrap(True)
         v.addWidget(note)
         self.list = QListWidget()
@@ -48,10 +51,10 @@ class LayersDialog(QDialog):
             self.list.addItem(item)
         v.addWidget(self.list)
         if not self.list.count():
-            v.addWidget(QLabel("لا توجد طبقات في المشروع. أضف طبقاتك إلى QGIS ثم افتح هذه النافذة."))
+            v.addWidget(QLabel(T("لا توجد طبقات في المشروع. أضف طبقاتك إلى QGIS ثم افتح هذه النافذة.", "The project has no layers. Add yours to QGIS and open this window again.")))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("موافق")
-        buttons.button(QDialogButtonBox.Cancel).setText("إلغاء")
+        buttons.button(QDialogButtonBox.Ok).setText(T("موافق", "OK"))
+        buttons.button(QDialogButtonBox.Cancel).setText(T("إلغاء", "Cancel"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         v.addWidget(buttons)
