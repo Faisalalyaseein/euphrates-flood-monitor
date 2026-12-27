@@ -33,8 +33,17 @@ def engine_root() -> Path:
         if c and (Path(c) / "engine" / "run_cli.py").exists():
             return Path(c)
     raise RuntimeError(
-        "Euphrates Flood Monitor: the analysis engine was not found. Reinstall the plugin from the zip file "
+        "Euphrates Inundation Monitor: the analysis engine was not found. Reinstall the plugin from the zip file "
         "(Plugins > Manage and Install Plugins > Install from ZIP).")
+
+
+def engine_module(name: str):
+    """One of the engine's small standard-library files (paths, storage), loaded inside QGIS."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(f"efm_{name}", engine_root() / "engine" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def qgis_install_root() -> Path:

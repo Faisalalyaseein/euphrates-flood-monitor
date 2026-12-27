@@ -8,6 +8,7 @@ are reused when the same run folder is used again), and failing parts never lose
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Callable, Optional
@@ -24,7 +25,9 @@ from . import s2
 gdal.UseExceptions()
 CHUNK_SECTIONS = 4                         # 40 km per part
 RASTERS = ("change_classes_filled.tif", "change_classes_best.tif", "change_classes_max.tif", "event_water_filled.tif",
-           "baseline_water.tif", "truecolor_event.tif")
+           "event_water_best.tif", "event_water_max.tif", "event_source_date.tif", "baseline_valid_obs_count.tif",
+           "baseline_water.tif", "truecolor_event.tif",
+           "event_wet_count.tif", "event_valid_obs_count.tif", "landcover.tif")
 
 
 def _sum_cols(tab):
@@ -35,6 +38,11 @@ def _sum_cols(tab):
 def _wavg(df, col, w):
     d = df[[col, w]].dropna()
     return float((d[col] * d[w]).sum() / d[w].sum()) if len(d) and d[w].sum() > 0 else float("nan")
+
+
+def lost_rows(segs: dict, ids: list, why: str) -> pd.DataFrame:
+    """One "not observed" row per section of a part that gave no result."""
+    return pd.DataFrame([{k: v for k, v in P._failed_row(segs[i], why).items() if k != "_px"} for i in ids])
 
 
 def merge_tables(parts_tabs: list) -> pd.DataFrame:
@@ -115,7 +123,7 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
     ids = list(sel.segment_id)
     chunks = [ids[i:i + chunk_sections] for i in range(0, len(ids), chunk_sections)]
     e0 = cfg.event[0].replace("-", ""), cfg.event[1].replace("-", "")
-    name = cfg.run_name or f"long_{e0[0]}_{e0[1]}_{time.strftime('%Y%m%d_%H%M%S')}"
+    name = cfg.run_name or f"long_{e0[0]}_{e0[1]}_{os.environ.get('EFM_STAMP') or time.strftime('%Y%m%d_%H%M%S')}"
     run_dir = Path(cfg.out_dir) / name
     parts_dir = run_dir / "parts"
     parts_dir.mkdir(parents=True, exist_ok=True)
@@ -123,12 +131,15 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
     catalog = s2.open_catalog(cfg.s2.http_timeout_s)
     say(f"Long stretch: {length:.0f} km, {len(ids)} sections, run in {len(chunks)} parts of up to {chunk_sections * cfg.section_km:g} km.", 0.0)
     tabs, extras, obs, msgs, done_dirs, failed = [], [], [], [], [], []
+    lost = []                                       # sections of the parts that could not be analysed: listed, never dropped
+    segs = {r["segment_id"]: r for r in sel.to_dict("records")}
     for i, ch in enumerate(chunks):
         if cancel and cancel():
             return P.AnalysisResult("cancelled", run_dir, messages=["Cancelled by the user."])
         pname = f"part_{i + 1:03d}"
         pdir = parts_dir / pname
-        cache_ok = (pdir / "part_extras.json").exists() and (pdir / "tables" / "section_statistics.csv").exists()
+        cache_ok = ((pdir / "part_extras.json").exists() and (pdir / "tables" / "section_statistics.csv").exists()
+                    and (pdir / "rasters" / "change_classes_filled.tif").exists())   # gone once a finished run was tidied
         say(f"Part {i + 1} of {len(chunks)} ({ch[0]} to {ch[-1]})", i / len(chunks))
         if cache_ok:                                   # finished before: reuse (resume after an interruption)
             tab = pd.read_csv(pdir / "tables" / "section_statistics.csv")
@@ -139,10 +150,12 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
         c = P.AnalysisConfig.from_dict(cfg.to_dict())
         c.sections, c.first_section, c.last_section = ch, None, None
         c.out_dir, c.run_name, c.allow_long = str(parts_dir), pname, True
+        c.priority = False                             # one list for the whole stretch, made after merging
         try:
             res = P.run_analysis(c, progress=lambda m, f, i=i: say(m, (i + f) / len(chunks)), cancel=cancel, catalog=catalog, today=today)
         except (R.RouteError, s2.ImageryError, s2.DateRangeError) as e:
             failed.append(f"{ch[0]} to {ch[-1]}: {e}"); msgs.append(f"Part {i + 1} ({ch[0]} to {ch[-1]}) failed: {e}")
+            lost.append(lost_rows(segs, ch, str(e)))
             continue
         if res.status == "future":
             return res
@@ -150,6 +163,7 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
             return res
         if res.status != "ok":
             failed.append(f"{ch[0]} to {ch[-1]}"); msgs += [f"Part {i + 1}: {m}" for m in res.messages]
+            lost.append(res.table if res.table is not None else lost_rows(segs, ch, " ".join(res.messages)))
             continue
         (pdir / "part_extras.json").write_text(json.dumps(res.extras, default=str), encoding="utf-8")
         tabs.append(res.table); extras.append(res.extras); obs.append(res.observations); done_dirs.append(pdir)
@@ -158,7 +172,7 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
         return P.AnalysisResult("no_imagery", run_dir, messages=msgs + ["No part could be analysed. Try different dates."])
 
     say("Merging the parts", 0.96)
-    tab = merge_tables(tabs)
+    tab = merge_tables(tabs + lost)
     ex = merge_extras(extras, len(done_dirs))
     obs_df = pd.concat([o for o in obs if len(o)], ignore_index=True) if any(len(o) for o in obs) else pd.DataFrame()
     # vectors: concatenate every layer of every part
@@ -187,7 +201,7 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
     for rn in RASTERS:
         fl = [d / "rasters" / rn for d in done_dirs if (d / "rasters" / rn).exists()]
         if fl:
-            _mosaic(fl, rdir / rn, 0 if rn.startswith("truecolor") else 255)
+            _mosaic(fl, rdir / rn, 0 if rn.startswith(("truecolor", "landcover", "event_valid", "baseline_valid")) else 255)
     from . import export
     first_styles = done_dirs[0] / "styles"
     if first_styles.exists():
@@ -203,7 +217,9 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
     (run_dir / "metadata.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
     from . import report_ar
     try:
-        files.update(report_ar.write_report_long(cfg, run_dir, tab, ex, msgs, gpkg, secs))
+        geoms = all_polys.set_index("segment_id").geometry
+        missed = [geoms[s] for s in tab.loc[(tab.segment_id != "CORRIDOR") & (tab.status != "ok"), "segment_id"]]
+        files.update(report_ar.write_report_long(cfg, run_dir, tab, ex, msgs, gpkg, secs, missed))
     except Exception as e:
         msgs.append(f"The Arabic summary report could not be written: {e}")
     files["report"] = files.get("report_ar", "")

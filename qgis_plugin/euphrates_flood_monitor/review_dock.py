@@ -1,0 +1,503 @@
+"""Review a finished run on the map: remove false new-inundation patches, draw missing ones, approve.
+
+The decisions are written straight into <run>/review/review.gpkg. Building that file and computing the approved result
+run in the engine process (engine/review.py), like the analysis does. The automatic result is never changed.
+"""
+import json
+import tempfile
+from pathlib import Path
+
+from qgis.core import (QgsCategorizedSymbolRenderer, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsFillSymbol,
+                       QgsGeometry, QgsPointXY, QgsProject, QgsRendererCategory, QgsSettings, QgsVectorLayer, QgsWkbTypes)
+from qgis.gui import QgsMapTool, QgsMapToolEmitPoint, QgsRubberBand
+from qgis.PyQt.QtCore import QDateTime, QProcess, QProcessEnvironment, Qt, QUrl
+from qgis.PyQt.QtGui import QColor, QDesktopServices
+from qgis.PyQt.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDockWidget, QFileDialog, QHeaderView, QLabel,
+                                 QLineEdit, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                                 QWidget)
+
+from .algorithm import default_output_dir
+from .engine_loader import engine_root, python_executable, subprocess_env
+
+UTM = "EPSG:32638"
+DUNAM = 2500.0
+FAR_M = 300
+LAYER_NAME = "مراجعة الغمر · Review"
+REASONS = ["رمل أو أرض ملساء", "ظل غيم أو تضاريس", "بناية أو سقف", "حقل مسقي أو حوض", "قناة أو بحيرة دائمة", "سبب آخر"]
+STATE_AR = {"kept": "مقبولة", "far": "للمراجعة", "removed": "محذوفة", "added": "مضافة"}
+ORDER = {"far": 0, "added": 1, "kept": 2, "removed": 3}
+
+
+class _DrawPolygon(QgsMapTool):
+    """Left click adds a corner, right click finishes, Esc cancels."""
+
+    def __init__(self, canvas, done):
+        super().__init__(canvas)
+        self.done, self.points = done, []
+        self.band = QgsRubberBand(canvas, QgsWkbTypes.PolygonGeometry)
+        self.band.setColor(QColor(22, 163, 74))
+        self.band.setFillColor(QColor(22, 163, 74, 50))
+        self.band.setWidth(2)
+
+    def canvasReleaseEvent(self, e):
+        if e.button() == Qt.RightButton:
+            pts, self.points = self.points, []
+            self.band.reset(QgsWkbTypes.PolygonGeometry)
+            if len(pts) >= 3:
+                self.done(QgsGeometry.fromPolygonXY([pts]))
+            return
+        self.points.append(QgsPointXY(self.toMapCoordinates(e.pos())))
+        self._show(self.points)
+
+    def canvasMoveEvent(self, e):
+        if self.points:
+            self._show(self.points + [QgsPointXY(self.toMapCoordinates(e.pos()))])
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.points = []
+            self.band.reset(QgsWkbTypes.PolygonGeometry)
+
+    def _show(self, pts):
+        self.band.setToGeometry(QgsGeometry.fromPolygonXY([pts]), None)
+
+    def remove(self):
+        self.canvas().scene().removeItem(self.band)
+
+
+class ReviewDock(QDockWidget):
+    def __init__(self, iface, parent=None):
+        super().__init__("مراجعة النتيجة · Review", parent)
+        self.setObjectName("EuphratesReviewDock")
+        self.iface, self.canvas = iface, iface.mapCanvas()
+        self.run_dir = None
+        self.layer_id = None
+        self.tool = self.draw_tool = None
+        self.proc = None
+        self.pdf = None
+        self._rows = []             # feature ids in table order
+        self._build()
+
+    # ------------------------------------------------------------ layout
+    def _build(self):
+        body = QWidget()
+        body.setLayoutDirection(Qt.RightToLeft)
+        v = QVBoxLayout(body)
+
+        b = QPushButton("افتح نتيجة محفوظة… · Open a run")
+        b.clicked.connect(self._choose)
+        v.addWidget(b)
+        self.run_label = self._note("لا توجد نتيجة مفتوحة.")
+        v.addWidget(self.run_label)
+
+        v.addWidget(QLabel("علّم ما يبعد عن النهر أكثر من:"))
+        self.far = QSpinBox()
+        self.far.setRange(50, 3000)
+        self.far.setSingleStep(50)
+        self.far.setValue(FAR_M)
+        self.far.setSuffix(" m")
+        self.far.setLayoutDirection(Qt.LeftToRight)
+        self.far.valueChanged.connect(self._threshold_changed)
+        v.addWidget(self.far)
+        self.only_far = QCheckBox("اعرض فقط التي تحتاج مراجعة")
+        self.only_far.toggled.connect(lambda _: self.refresh())
+        v.addWidget(self.only_far)
+
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["دونم", "البعد م", "الحالة"])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)      # the columns share the width, no side scrolling
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setMinimumHeight(240)
+        self.table.itemSelectionChanged.connect(self._show_selected)
+        v.addWidget(self.table, 1)
+
+        self.b_pick = QPushButton("اختر من الخريطة · Pick on map")
+        self.b_pick.clicked.connect(self._pick)
+        v.addWidget(self.b_pick)
+        v.addWidget(QLabel("سبب الحذف:"))
+        self.reason = QComboBox()
+        self.reason.addItems(REASONS)
+        self.reason.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.reason.setMinimumContentsLength(12)
+        v.addWidget(self.reason)
+        self.b_remove = QPushButton("احذف المحدد")
+        self.b_remove.clicked.connect(self.remove_selected)
+        v.addWidget(self.b_remove)
+        self.b_restore = QPushButton("استرجع المحدد · Restore")
+        self.b_restore.clicked.connect(self.restore_selected)
+        v.addWidget(self.b_restore)
+        self.b_draw = QPushButton("ارسم مساحة غمر ناقصة · Draw")
+        self.b_draw.clicked.connect(self._draw)
+        v.addWidget(self.b_draw)
+
+        self.totals = QLabel()
+        self.totals.setWordWrap(True)
+        self.totals.setStyleSheet("font-weight:bold;")
+        v.addWidget(self.totals)
+
+        v.addWidget(self._note("اسم المراجع (يظهر في التقرير):"))
+        self.reviewer = QLineEdit(QgsSettings().value("euphratesflood/reviewer", ""))
+        v.addWidget(self.reviewer)
+        self.b_approve = QPushButton("اعتمد وأطلع التقرير · Approve")
+        self.b_approve.setStyleSheet("font-weight:bold; padding:7px;")
+        self.b_approve.clicked.connect(self.approve)
+        v.addWidget(self.b_approve)
+        self.status = self._note()
+        v.addWidget(self.status)
+        self.b_pdf = QPushButton("التقرير المعتمد PDF")
+        self.b_pdf.clicked.connect(lambda: self._open(self.pdf))
+        self.b_pdf.setEnabled(False)
+        v.addWidget(self.b_pdf)
+        self.b_folder = QPushButton("مجلد المراجعة")
+        self.b_folder.clicked.connect(lambda: self._open(self.run_dir / "review" if self.run_dir else None))
+        v.addWidget(self.b_folder)
+        self.b_map = QPushButton("طباعة خريطة A3 / A4 · Print map")
+        self.b_map.clicked.connect(self._print_map)
+        v.addWidget(self.b_map)
+
+        scroll = QScrollArea()                       # a low laptop screen scrolls instead of squeezing the table
+        scroll.setWidgetResizable(True)
+        scroll.setLayoutDirection(Qt.RightToLeft)
+        scroll.setWidget(body)
+        self.setWidget(scroll)
+        self.setMinimumWidth(400)
+        self._enable(False)
+
+    @staticmethod
+    def _note(text=""):
+        w = QLabel(text)
+        w.setWordWrap(True)
+        w.setStyleSheet("color:#475569;")
+        return w
+
+    def _enable(self, on):
+        for w in (self.b_pick, self.b_remove, self.b_restore, self.b_draw, self.b_approve, self.b_folder, self.b_map):
+            w.setEnabled(on)
+
+    def _print_map(self):
+        from . import map_print
+        if self.run_dir:
+            map_print.print_from_qgis(self.iface, self.run_dir)
+
+    # ------------------------------------------------------------ open a run
+    def _choose(self):
+        d = QFileDialog.getExistingDirectory(self, "اختر مجلد النتيجة (يبدأ عادة بـ flood_)", default_output_dir())
+        if d:
+            self.open_run(d)
+
+    def open_run(self, run_dir):
+        if self.proc is not None:
+            return
+        self.run_dir = Path(run_dir)
+        self.pdf = None
+        self.b_pdf.setEnabled(False)
+        self._enable(False)
+        self.table.setRowCount(0)
+        self.totals.clear()
+        self.run_label.setText(self.run_dir.name)
+        self.status.setText("يجهّز البقع للمراجعة…")
+        self._engine({"review": "prepare", "run_dir": str(self.run_dir)}, self._prepared)
+
+    def _prepared(self, msg):
+        self.load(msg["review"])
+        self.status.setText("اختر البقع الغلط واحذفها، ثم اعتمد. الحذف قابل للاسترجاع.")
+
+    def load(self, gpkg):
+        """Show the review file on the map and in the table."""
+        project = QgsProject.instance()
+        if self.layer_id and project.mapLayer(self.layer_id):
+            project.removeMapLayer(self.layer_id)
+        layer = QgsVectorLayer(f"{gpkg}|layername=patches", LAYER_NAME, "ogr")
+        if not layer.isValid():
+            self.status.setText("تعذر فتح ملف المراجعة.")
+            return
+        self.run_dir = Path(gpkg).parents[1]
+        self.run_label.setText(self.run_dir.name)
+        project.addMapLayer(layer)
+        self.layer_id = layer.id()
+        self._style(layer)
+        self._enable(True)
+        self.refresh()
+
+    def layer(self):
+        layer = QgsProject.instance().mapLayer(self.layer_id) if self.layer_id else None
+        if layer is None:
+            self.status.setText("طبقة المراجعة انحذفت من المشروع. افتح النتيجة من جديد.")
+        return layer
+
+    def _style(self, layer):
+        expr = (f'CASE WHEN "status"=\'removed\' THEN \'removed\' WHEN "source"=\'manual\' THEN \'added\' '
+                f'WHEN "dist_m" > {self.far.value()} THEN \'far\' ELSE \'kept\' END')
+        looks = {"kept": {"color": "230,80,20,130", "outline_color": "230,80,20", "outline_width": "0.5"},
+                 "far": {"color": "250,204,21,110", "outline_color": "126,34,206", "outline_width": "1.1"},
+                 "removed": {"color": "0,0,0,0", "outline_color": "100,116,139", "outline_width": "0.5", "outline_style": "dash"},
+                 "added": {"color": "22,163,74,120", "outline_color": "22,101,52", "outline_width": "0.6"}}
+        cats = [QgsRendererCategory(k, QgsFillSymbol.createSimple(p), STATE_AR[k]) for k, p in looks.items()]
+        layer.setRenderer(QgsCategorizedSymbolRenderer(expr, cats))
+        layer.triggerRepaint()
+
+    def _threshold_changed(self, _):
+        layer = QgsProject.instance().mapLayer(self.layer_id) if self.layer_id else None
+        if layer:
+            self._style(layer)
+            self.refresh()
+
+    # ------------------------------------------------------------ the table
+    def state_of(self, f):
+        if f["status"] == "removed":
+            return "removed"
+        if f["source"] == "manual":
+            return "added"
+        return "far" if f["dist_m"] > self.far.value() else "kept"
+
+    def refresh(self):
+        layer = self.layer()
+        if layer is None:
+            return
+        feats = list(layer.getFeatures())
+        rows = [(self.state_of(f), f) for f in feats]
+        shown = [r for r in rows if not self.only_far.isChecked() or r[0] == "far"]
+        shown.sort(key=lambda r: (ORDER[r[0]], -r[1]["area_m2"]))
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(shown))
+        self._rows = []
+        for i, (state, f) in enumerate(shown):
+            dist = "-" if f["source"] == "manual" else f"{f['dist_m']:.0f}"
+            why = f"سبب الحذف: {f['reason']}" if state == "removed" and f["reason"] else ""
+            for j, text in enumerate((f"{f['area_m2'] / DUNAM:,.1f}", dist, STATE_AR[state])):
+                it = QTableWidgetItem(text)
+                it.setTextAlignment(Qt.AlignCenter)
+                it.setToolTip(why or text)
+                if state == "far":
+                    it.setBackground(QColor("#fef08a"))
+                elif state == "removed":
+                    it.setForeground(QColor("#64748b"))
+                self.table.setItem(i, j, it)
+            self._rows.append(f.id())
+        self.table.blockSignals(False)
+        self._totals(rows)
+
+    def _totals(self, rows):
+        auto = sum(f["area_m2"] for _, f in rows if f["source"] == "auto")
+        removed = sum(f["area_m2"] for s, f in rows if s == "removed" and f["source"] == "auto")
+        drawn = [f.geometry() for s, f in rows if s == "added"]
+        added = 0.0
+        if drawn:                    # counted like the report: only what no kept patch already covers, overlaps once
+            extra = QgsGeometry.unaryUnion(drawn)
+            kept = [f.geometry() for s, f in rows if s in ("kept", "far")]
+            if kept:
+                extra = extra.difference(QgsGeometry.unaryUnion(kept))
+            added = max(extra.area(), 0.0)
+        far = sum(1 for s, _ in rows if s == "far")
+        self.totals.setText(f"الآلي: {auto / DUNAM:,.0f} دونم\nالمحذوف: {removed / DUNAM:,.0f}   ·   المضاف: {added / DUNAM:,.0f}\n"
+                            f"بعد المراجعة: {(auto - removed + added) / DUNAM:,.0f} دونم\nتحتاج مراجعة: {far} بقعة")
+
+    def selected_ids(self):
+        return [self._rows[i.row()] for i in self.table.selectionModel().selectedRows()]
+
+    def _show_selected(self):
+        layer = self.layer()
+        ids = self.selected_ids()
+        if layer is None:
+            return
+        layer.selectByIds(ids)
+        if not ids:
+            return
+        box = None
+        for f in layer.getFeatures():
+            if f.id() in ids:
+                g = f.geometry().boundingBox()
+                if box is None:
+                    box = g
+                else:
+                    box.combineExtentWith(g)
+        to_map = QgsCoordinateTransform(layer.crs(), self.canvas.mapSettings().destinationCrs(), QgsProject.instance())
+        box = to_map.transformBoundingBox(box)
+        box.grow(max(box.width(), box.height(), 200.0 if not self.canvas.mapSettings().destinationCrs().isGeographic() else 0.002) * 1.5)
+        self.canvas.setExtent(box)
+        self.canvas.refresh()
+
+    # ------------------------------------------------------------ decisions
+    def _set_status(self, ids, status, reason):
+        layer = self.layer()
+        if layer is None or not ids:
+            return False
+        idx = {n: layer.fields().indexOf(n) for n in ("status", "reason", "reviewer", "changed")}
+        now = QDateTime.currentDateTime().toString("yyyy-MM-dd HH:mm")
+        values = {idx["status"]: status, idx["reason"]: reason, idx["reviewer"]: self.reviewer.text().strip(), idx["changed"]: now}
+        ok = layer.dataProvider().changeAttributeValues({i: dict(values) for i in ids})
+        if not ok:
+            self.status.setText("تعذر حفظ التغيير في ملف المراجعة.")
+        self.pdf = None                      # the approved report no longer matches
+        self.b_pdf.setEnabled(False)
+        layer.triggerRepaint()
+        self.refresh()
+        return ok
+
+    def remove_selected(self):
+        ids = self.selected_ids()
+        if not ids:
+            self.status.setText("حدّد بقعة من الجدول أو من الخريطة أولاً.")
+            return
+        if self._set_status(ids, "removed", self.reason.currentText()):
+            self.status.setText(f"حُذفت {len(ids)} بقعة. تكدر تسترجعها.")
+
+    def restore_selected(self):
+        ids = self.selected_ids()
+        if not ids:
+            self.status.setText("حدّد بقعة محذوفة من الجدول أولاً.")
+            return
+        if self._set_status(ids, "kept", ""):
+            self.status.setText(f"استرجعت {len(ids)} بقعة.")
+
+    def _pick(self):
+        self.tool = QgsMapToolEmitPoint(self.canvas)
+        self.tool.canvasClicked.connect(lambda p, button: self.pick_at(p))
+        self.canvas.setMapTool(self.tool)
+        self.status.setText("انقر على بقعة في الخريطة.")
+
+    def pick_at(self, map_point):
+        layer = self.layer()
+        if layer is None:
+            return False
+        tr = QgsCoordinateTransform(self.canvas.mapSettings().destinationCrs(), layer.crs(), QgsProject.instance())
+        near = QgsPointXY(map_point.x() + 8 * self.canvas.mapUnitsPerPixel(), map_point.y())
+        p = tr.transform(map_point)
+        tolerance = max(p.distance(tr.transform(near)), 10.0)
+        g = QgsGeometry.fromPointXY(p)
+        hits = sorted((f.geometry().distance(g), f.id()) for f in layer.getFeatures())
+        if not hits or hits[0][0] > tolerance or hits[0][1] not in self._rows:
+            self.status.setText("ماكو بقعة بهذا المكان.")
+            return False
+        self.table.selectRow(self._rows.index(hits[0][1]))
+        return True
+
+    def _draw(self):
+        if self.draw_tool is None:
+            self.draw_tool = _DrawPolygon(self.canvas, self.add_area)
+        self.canvas.setMapTool(self.draw_tool)
+        self.status.setText("انقر زوايا المساحة، ثم زر الفأرة الأيمن للإنهاء. Esc للإلغاء.")
+
+    def add_area(self, map_geometry):
+        """map_geometry: a polygon in map coordinates, drawn by the reviewer."""
+        layer = self.layer()
+        if layer is None:
+            return False
+        g = QgsGeometry(map_geometry)
+        g.transform(QgsCoordinateTransform(self.canvas.mapSettings().destinationCrs(), layer.crs(), QgsProject.instance()))
+        g = g.makeValid()
+        if g.isEmpty() or g.area() <= 0:
+            self.status.setText("المساحة المرسومة غير صالحة. ارسمها من جديد.")
+            return False
+        g.convertToMultiType()
+        f = QgsFeature(layer.fields())
+        f.setGeometry(g)
+        for name, value in (("patch_id", 0), ("source", "manual"), ("area_m2", g.area()), ("dist_m", 0.0), ("status", "kept"),
+                            ("reason", ""), ("reviewer", self.reviewer.text().strip()),
+                            ("changed", QDateTime.currentDateTime().toString("yyyy-MM-dd HH:mm"))):
+            f.setAttribute(name, value)
+        ok, _ = layer.dataProvider().addFeatures([f])
+        layer.updateExtents()
+        layer.triggerRepaint()
+        self.pdf = None
+        self.b_pdf.setEnabled(False)
+        self.refresh()
+        self.status.setText("أضيفت المساحة." if ok else "تعذر حفظ المساحة.")
+        return ok
+
+    # ------------------------------------------------------------ approve
+    def approve(self):
+        layer = self.layer()
+        if layer is None or self.proc is not None:
+            return
+        name = self.reviewer.text().strip()
+        if not name:
+            self.status.setText("اكتب اسم المراجع أولاً.")
+            return
+        far = sum(1 for f in layer.getFeatures() if self.state_of(f) == "far")
+        if far and not self._confirm(f"بقيت {far} بقعة بعيدة عن النهر لم تُحذف، وتُعتبر مقبولة. تتابع الاعتماد؟"):
+            return
+        QgsSettings().setValue("euphratesflood/reviewer", name)
+        self.status.setText("يحسب النتيجة المعتمدة ويطلع التقرير…")
+        self._enable(False)
+        self._engine({"review": "approve", "run_dir": str(self.run_dir), "reviewer": name, "far_m": self.far.value()}, self._approved)
+
+    def _confirm(self, text):
+        return QMessageBox.question(self, "اعتماد النتيجة", text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+    def _approved(self, msg):
+        self._enable(True)
+        text = (f"اعتُمدت: {msg['approved_m2'] / DUNAM:,.0f} دونم "
+                f"(الآلي {msg['auto_m2'] / DUNAM:,.0f}، حُذف {msg['removed_m2'] / DUNAM:,.0f}، أُضيف {msg['added_m2'] / DUNAM:,.0f}).")
+        try:
+            from . import report_layout
+            out = report_layout.add_and_export(QgsProject.instance(), self.run_dir / "review", msg["summary"],
+                                               stem="تقرير_الغمر_المعتمد")
+            self.pdf = out["pdf"]
+            self.b_pdf.setEnabled(bool(self.pdf))
+            if not self.pdf:
+                text += "\nتعذر تصدير PDF؛ افتح التخطيط من Layout Manager."
+        except Exception as e:
+            text += f"\nالأرقام محفوظة لكن تعذر إخراج PDF: {e}"
+        self.status.setText(text)
+
+    # ------------------------------------------------------------ engine process
+    def _engine(self, request, done):
+        req = Path(tempfile.mkdtemp(prefix="efm_review_")) / "review.json"
+        req.write_text(json.dumps(request), encoding="utf-8")
+        try:
+            root = engine_root()
+            env = QProcessEnvironment()
+            for k, val in subprocess_env(root).items():
+                env.insert(k, val)
+            self.proc = QProcess(self)
+            self.proc.setProcessEnvironment(env)
+            self.proc.setWorkingDirectory(str(root))
+            self.proc.finished.connect(lambda *_: self._finished(done))
+            self.proc.errorOccurred.connect(self._not_started)
+            self.proc.start(str(python_executable()), ["-m", "engine.run_cli", str(req)])
+        except Exception as e:
+            self.proc = None
+            self.status.setText(f"تعذر تشغيل المحرك: {e}")
+
+    def _not_started(self, error):
+        if error == QProcess.FailedToStart:
+            self.proc = None
+            self.status.setText("تعذر تشغيل المحرك.")
+
+    def _finished(self, done):
+        out = bytes(self.proc.readAllStandardOutput()).decode("utf-8", "replace")
+        err = bytes(self.proc.readAllStandardError()).decode("utf-8", "replace")
+        self.proc = None
+        msg = None
+        for line in out.splitlines():
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get("type") in ("result", "error"):
+                msg = m
+        if msg is None or msg["type"] == "error":
+            self.status.setText(msg["message"] if msg else err[-300:])
+            self._enable(self.layer_id is not None and QgsProject.instance().mapLayer(self.layer_id) is not None)
+            return
+        done(msg)
+
+    # ------------------------------------------------------------ misc
+    @staticmethod
+    def _open(path):
+        if path:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def cleanup(self):
+        if self.proc is not None:
+            self.proc.kill()
+        for t in (self.tool, self.draw_tool):
+            if t is not None:
+                self.canvas.unsetMapTool(t)
+        if self.draw_tool is not None:
+            self.draw_tool.remove()

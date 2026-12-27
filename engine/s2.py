@@ -23,7 +23,7 @@ import numpy as np
 from osgeo import gdal, ogr, osr
 from scipy import ndimage
 
-from . import compat
+from . import compat, guard
 from shapely.geometry import shape
 
 gdal.UseExceptions()
@@ -260,8 +260,10 @@ def _gdal_opts(cfg: S2Config):
     gdal.SetConfigOption("GDAL_HTTP_RETRY_DELAY", "2")
     gdal.SetConfigOption("GDAL_HTTP_TIMEOUT", str(cfg.http_timeout_s))
     gdal.SetConfigOption("GDAL_HTTP_CONNECTTIMEOUT", "20")
+    gdal.SetConfigOption("GDAL_HTTP_LOW_SPEED_TIME", "45")        # a stalled read is dropped and retried
+    gdal.SetConfigOption("GDAL_HTTP_LOW_SPEED_LIMIT", "500")
     gdal.SetConfigOption("GDAL_DISABLE_READDIR_ON_OPEN", "EMPTY_DIR")
-    gdal.SetConfigOption("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif,.TIF")
+    gdal.SetConfigOption("CPL_VSIL_CURL_ALLOWED_EXTENSIONS", ".tif,.TIF,.tiff")          # Sentinel-1 files end in .tiff
 
 
 def _check_cancel(cancel):
@@ -291,8 +293,11 @@ def read_band(scene: Scene, band: str, grid: Grid, cache_dir: Path, cfg: S2Confi
             opts = gdal.WarpOptions(format="GTiff", outputBounds=grid.bounds, xRes=grid.res, yRes=grid.res,
                                     dstSRS=grid.crs, resampleAlg=resample, srcNodata=0, dstNodata=0,
                                     outputType=gdt, creationOptions=["COMPRESS=DEFLATE", "TILED=YES"])
-            out = gdal.Warp(str(tmp), "/vsicurl/" + href, options=opts)
-            out = None
+            if tmp.exists():                     # left by a try that was cut off
+                tmp.unlink()
+            with guard.reading(f"{band} {scene.obs_date}"):
+                out = gdal.Warp(str(tmp), "/vsicurl/" + href, options=opts)
+                out = None
             os.replace(tmp, cache)
             ds = gdal.Open(str(cache)); arr = ds.GetRasterBand(1).ReadAsArray(); ds = None
             return arr

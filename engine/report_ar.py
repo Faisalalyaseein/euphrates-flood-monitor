@@ -18,7 +18,7 @@ from . import __version__
 from . import water as W
 
 # colours shared by the pictures, the HTML key and the layout key
-COL = {"new": "#e65014", "water": "#1f78b4", "rec": "#ffd228", "excl": "#c8cdd2", "unobs": "#9a9a9a", "event": "#5aaae6", "aoi": "#c00000"}
+COL = {"new": "#e65014", "water": "#1f78b4", "rec": "#ffd228", "excl": "#c8cdd2", "unobs": "#9a9a9a", "event": "#5aaae6", "aoi": "#c00000", "missed": "#8e6bbf"}
 
 
 def L(t):
@@ -50,7 +50,15 @@ def _downsample(a, step):
     return a[::step, ::step] if step > 1 else a
 
 
-def make_figures(folder: Path, extras: dict, arr: dict, rgb: dict, ggrid, aoi_geom, route_geom) -> dict:
+def _shade_missed(ax, geoms, scale=1.0):
+    """Sections that were never observed, so they do not read as excluded or dry land on the map."""
+    for geom in geoms or []:
+        for g in (geom.geoms if hasattr(geom, "geoms") else [geom]):
+            xy = np.array(g.exterior.coords) / scale
+            ax.fill(xy[:, 0], xy[:, 1], facecolor=COL["missed"], alpha=0.6, edgecolor=COL["missed"], lw=0.8, zorder=2.5)
+
+
+def make_figures(folder: Path, extras: dict, arr: dict, rgb: dict, ggrid, aoi_geom, route_geom, missed=None) -> dict:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -84,13 +92,17 @@ def make_figures(folder: Path, extras: dict, arr: dict, rgb: dict, ggrid, aoi_ge
                                 (W.RECESSION, COL["rec"], 0.9), (W.NEW_INUNDATION, COL["new"], 0.95)):
             ax.imshow(np.ma.masked_where(sub != val, np.ones_like(sub, float)), extent=ext, cmap=ListedColormap([col]),
                       alpha=alpha, interpolation="nearest", vmin=0, vmax=1)
-        if route_geom is not None:
-            xy = np.array(route_geom.coords) / 1000.0
+        _shade_missed(ax, missed, 1000.0)
+        for part in ([] if route_geom is None else getattr(route_geom, "geoms", [route_geom])):
+            xy = np.array(part.coords) / 1000.0
             ax.plot(xy[:, 0], xy[:, 1], color="#14289f", lw=0.6, alpha=0.8)
         if aoi_geom is not None:
             for g in (aoi_geom.geoms if hasattr(aoi_geom, "geoms") else [aoi_geom]):
                 ex = np.array(g.exterior.coords) / 1000.0
                 ax.plot(ex[:, 0], ex[:, 1], color=COL["aoi"], lw=1.6)
+        for g in missed or []:                          # show the whole unobserved part, not a clipped corner of it
+            a, b, c, d = (v / 1000.0 for v in g.bounds)
+            ext = (min(ext[0], a), max(ext[1], c), min(ext[2], b), max(ext[3], d))
         ax.set_xlim(ext[0], ext[1]); ax.set_ylim(ext[2], ext[3])
         ax.tick_params(labelsize=6); ax.set_xlabel("E (km)", fontsize=6); ax.set_ylabel("N (km)", fontsize=6)
         ax.annotate("N", xy=(0.96, 0.95), xytext=(0.96, 0.84), xycoords="axes fraction", fontsize=10, ha="center",
@@ -155,6 +167,8 @@ def chart_sections(folder: Path, tab) -> dict:
     q = sec.valid_coverage_pct_filled.fillna(0).to_numpy(float)
     fig, ax = plt.subplots(figsize=(7.2, 2.5))
     ax.bar(x + 5, y, width=8.4, color=COL["new"])
+    for r in tab[(tab.segment_id != "CORRIDOR") & (tab.status != "ok")].itertuples():          # not observed: grey, not zero
+        ax.axvspan(r.start_chainage_km, r.end_chainage_km, color=COL["missed"], alpha=0.45, lw=0)
     ax.set_xlabel("km", fontsize=8); ax.set_ylabel("km²", fontsize=8); ax.tick_params(labelsize=7)
     ax2 = ax.twinx()
     ax2.plot(x + 5, q, ".-", color="#555", lw=0.8, ms=3); ax2.set_ylim(0, 105); ax2.set_ylabel("%", fontsize=8); ax2.tick_params(labelsize=7)
@@ -165,7 +179,7 @@ def chart_sections(folder: Path, tab) -> dict:
     return {"chart_sections": str(folder / "chart_sections.png")}
 
 
-def map_from_vectors(folder: Path, gpkg: Path, crs_authid="EPSG:32638") -> dict:
+def map_from_vectors(folder: Path, gpkg: Path, crs_authid="EPSG:32638", missed=None) -> dict:
     """Overview map for a long stretch, drawn from the vector results: corridor, sections, river, new inundation."""
     import geopandas as gpd
     import matplotlib
@@ -193,6 +207,12 @@ def map_from_vectors(folder: Path, gpkg: Path, crs_authid="EPSG:32638") -> dict:
         g.plot(ax=ax, facecolor=COL["new"], edgecolor=COL["new"], linewidth=0.9)
     if "study_area" in lay:
         lay["study_area"].boundary.plot(ax=ax, color=COL["aoi"], linewidth=1.4)
+    _shade_missed(ax, missed)
+    if missed:                          # a part that gave no result has no section polygon in the vectors
+        for g in missed:
+            a, b, c, d = g.bounds
+            minx, miny, maxx, maxy = min(minx, a), min(miny, b), max(maxx, c), max(maxy, d)
+        w, h = maxx - minx, maxy - miny
     pad = max(w, h) * 0.06
     ax.set_xlim(minx - pad, maxx + pad); ax.set_ylim(miny - pad, maxy + pad)
     ax.set_aspect("equal")
@@ -205,6 +225,53 @@ def map_from_vectors(folder: Path, gpkg: Path, crs_authid="EPSG:32638") -> dict:
     fig.tight_layout(pad=0.3)
     fig.savefig(folder / "map_flood.png", dpi=200); plt.close(fig)
     return {"map": str(folder / "map_flood.png")}
+
+
+# ---------------------------------------------------------------- what could not be observed
+
+def unobserved(tab, radar: bool = False) -> dict | None:
+    """Sections that are left out of every total (no clear image, or they failed), in words for the report."""
+    sec = tab[tab.segment_id != "CORRIDOR"].sort_values("start_chainage_km")
+    bad = sec[sec.status != "ok"]
+    if bad.empty:
+        return None
+    spans = []
+    for r in bad.itertuples():
+        a, b = float(r.start_chainage_km), float(r.end_chainage_km)
+        if spans and abs(spans[-1][1] - a) < 0.01:
+            spans[-1][1] = b
+        else:
+            spans.append([a, b])
+    reasons = []
+    for m in (str(x) for x in bad.get("message", [])):
+        if "baseline:" in m:
+            reasons.append("لا صورة رادار من المدار نفسه في فترة المقارنة" if radar else "لا صورة صافية كفاية في فترة المقارنة")
+        if "event:" in m:
+            reasons.append("لا صورة رادار تغطيه في فترة الغمر" if radar else "لا صورة صافية كفاية في فترة الغمر")
+        if "baseline:" not in m and "event:" not in m:
+            reasons.append("تعذّر تحليلها (الصور أو الاتصال)")
+    total = float(sec.actual_length_km.sum())
+    missed = float(bad.actual_length_km.sum())
+    where = "، ".join(f"الكيلومتر {L(format(round(a), 'd'))} إلى {L(format(round(b), 'd'))}" for a, b in spans)
+    return {"km": missed, "total_km": total, "seen_km": total - missed, "n": len(bad), "n_all": len(sec), "where": where,
+            "spans": spans, "ids": list(bad.segment_id), "reason": " و".join(dict.fromkeys(reasons))}
+
+
+def _flow_rows(cfg) -> list:
+    """The discharge figures the user typed, as report rows. The tool neither measures nor checks them."""
+    from . import flowlog
+    flow = flowlog.clean(cfg.flow)
+    if not flow:
+        return []
+    num = lambda v: L(f"{v:,.0f}") + " م³/ثا"
+    parts = []
+    if "release_m3s" in flow:
+        parts.append(f"إطلاق سد حديثة {num(flow['release_m3s'])}")
+    if "syria_m3s" in flow:
+        parts.append(f"الوارد من سوريا {num(flow['syria_m3s'])}")
+    extra = [f"بتاريخ {L(flow['date'])}"] if "date" in flow else []
+    extra.append(f"المصدر: {flow['source']}" if "source" in flow else "المصدر لم يُذكر")
+    return [("التصريف (مُدخَل من المستخدم)", "، ".join(parts) + " (" + "، ".join(extra) + ")")]
 
 
 # ---------------------------------------------------------------- summary with Arabic text
@@ -221,14 +288,25 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
     best = max(rows, key=lambda r: (r["comparable_pct"], r["date"])) if rows else None
     biggest = max(rows, key=lambda r: r["new_km2"]) if rows else None
     smallest = min(rows, key=lambda r: r["new_km2"]) if rows else None
-    secs = st["sections"]
+    radar = cfg.sensor == "s1"
+    gap = unobserved(tab, radar)
+    secs = list(sec.sort_values("start_chainage_km").segment_id)          # every chosen section, observed or not
     a0, b0 = km_of(secs[0]); a1, b1 = km_of(secs[-1])
     sec_txt = (f"من الكيلومتر {a0} إلى {b1} على مجرى النهر (قطاعات الـ 10 كم)" if a0 is not None else f"القطاعات {secs[0]} إلى {secs[-1]}")
     where = ("المنطقة المرسومة (مضلع/مستطيل) على نهر الفرات، " if st["given"] else "المقطع المختار من نهر الفرات، ") + sec_txt
     where_full = where
     base_src = extras.get("baseline_sources") or []
-    if base_src == ["stored reference"]:
+    if radar:
+        day = L(cfg.baseline[0]) if cfg.baseline[0] == cfg.baseline[1] else f"{L(cfg.baseline[0])} إلى {L(cfg.baseline[1])}"
+        base_txt = (f"وسيط آخر {cfg.s1.single_date_passes} صور رادار {L('Sentinel-1')} من كل مدار حتى يوم {day}"
+                    if cfg.baseline[0] == cfg.baseline[1]
+                    else f"صور رادار {L('Sentinel-1')} للفترة {day}") + "، من المدارات نفسها لصور الغمر"
+        if "radar+reference" in base_src:
+            base_txt += "، مع خريطة مياه آب المخزّنة لتقليل الخطأ"
+    elif base_src == ["stored reference"]:
         base_txt = "الخريطة المرجعية المخزّنة لمياه النهر في موسم الجفاف (آب 2026)، دون تنزيل صور جديدة"
+    elif base_src == ["downloaded"] and cfg.baseline[0] == cfg.baseline[1]:
+        base_txt = f"صورة يوم {L(cfg.baseline[0])}"
     elif base_src == ["downloaded"]:
         base_txt = f"صور حُمّلت للفترة {L(cfg.baseline[0])} إلى {L(cfg.baseline[1])}"
     elif base_src:
@@ -236,16 +314,23 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
     else:
         base_txt = "غير محدد"
 
-    read = [f"المساحة التي غمرتها المياه حديثاً ضمن منطقة الدراسة نحو {_f(new_km2)} كم² ({new_du:,.0f} دونماً)، "
+    inside = "ضمن منطقة الدراسة" if gap is None else f"في الجزء الذي أمكن رصده ({_f(gap['seen_km'], 0)} كم من {_f(gap['total_km'], 0)} كم)"
+    read = [f"المساحة التي غمرتها المياه حديثاً {inside} نحو {_f(new_km2)} كم² ({new_du:,.0f} دونماً)، "
             f"أي {_f(pct, 1)}٪ تقريباً من المساحة المحلَّلة ({_f(an, 1)} كم²)."]
     if len(rows) > 1 and biggest and smallest and biggest["date"] != smallest["date"]:
+        why = ("الاختلاف يعود لتغيّر الماء بين التواريخ، وقد يسبّبه أيضاً تموّج سطح الماء بالرياح في بعض صور الرادار." if radar else
+               "الاختلاف يعود لتغيّر الماء بين التواريخ ولاختلاف نسبة الصور الخالية من الغيوم، لذلك انظر عمود «نسبة الرصد».")
         read.append(f"بين التواريخ المرصودة كانت أكبر مساحة في {L(biggest['date'])} ({_f(biggest['new_km2'])} كم²) وأصغرها في "
-                    f"{L(smallest['date'])} ({_f(smallest['new_km2'])} كم²). الاختلاف يعود لتغيّر الماء بين التواريخ ولاختلاف نسبة الصور الخالية من الغيوم، لذلك انظر عمود «نسبة الرصد».")
-    read.append(f"الرقم النهائي هو أفضل تاريخ مع سدّ فجوات الغيوم من تواريخ أخرى، وتغطيته {_f(acc['valid_coverage_pct'], 1)}٪ من المنطقة. "
-                "المناطق المحجوبة بالغيوم لا تُحسب يابسة، لذا الرقم هو الحد الأدنى إن كانت التغطية أقل من 100٪.")
+                    f"{L(smallest['date'])} ({_f(smallest['new_km2'])} كم²). {why}")
+    if radar:
+        read.append(f"هذه نتيجة رادار: يرى خلال الغيوم، وتغطيته {_f(acc['valid_coverage_pct'], 1)}٪ من المنطقة. لكنه قد يحسب الأرض "
+                    "الملساء ماءً، وقد لا يرى الماء تحت النخيل والقصب. راجع البقع على الخريطة قبل اعتماد الرقم.")
+    else:
+        read.append(f"الرقم النهائي هو أفضل تاريخ مع سدّ فجوات الغيوم من تواريخ أخرى، وتغطيته {_f(acc['valid_coverage_pct'], 1)}٪ من المنطقة. "
+                    "المناطق المحجوبة بالغيوم لا تُحسب يابسة، لذا الرقم هو الحد الأدنى إن كانت التغطية أقل من 100٪.")
 
     acc_rows = [
-        ("نسبة المنطقة التي رُصدت بوضوح في الفترتين", f"{_f(acc['valid_coverage_pct'], 1)}٪"),
+        ("نسبة المنطقة التي رُصدت بوضوح في الفترتين" + ("" if gap is None else " (للقطاعات المحسوبة)"), f"{_f(acc['valid_coverage_pct'], 1)}٪"),
         ("المدى التقديري للمساحة (± نصف بكسل على الحدود، أي ± {} م)".format(L("%g" % (acc["pixel_m"] / 2))),
          f"{_f(acc['low_km2'])} إلى {_f(acc['high_km2'])} كم²"),
         ("الجزء الأوثق (بعيد عن عتبة التصنيف)", f"{_f(acc['confident_km2'])} كم²" if acc["confident_km2"] == acc["confident_km2"] else "-"),
@@ -262,40 +347,56 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
         acc_note = ("لم تُدخل طبقة مرجعية من الميدان أو من تحليل آخر، لذلك الأرقام أعلاه مؤشرات جودة وليست دقة مُتحقَّقاً منها. "
                     "لقياس الدقة الفعلية أدخل مضلعات الغمر المرسومة يدوياً في الخيار «طبقة مرجعية للتحقق».")
 
+    if radar:
+        acc_rows.append(("عتبة الماء في صورة الرادار (VV)", L(f"{cfg.s1.threshold_db:g} dB")))
+        acc_note += (" عتبة الرادار ضُبطت على أربعة قطاعات جوة سد حديثة مقابل تصنيف " + L("Sentinel-2") + " بفارق يوم واحد "
+                     "(تطابق " + L("IoU 0.78") + ")، وهذا ليس تحققاً ميدانياً.")
+
     top = sec.sort_values("newly_inundated_area_km2_filled", ascending=False).head(5)
     top_rows = [(km_text(r.segment_id), _f(r.newly_inundated_area_km2_filled), f"{r.valid_coverage_pct_filled:.0f}٪") for r in top.itertuples()
                 if r.newly_inundated_area_km2_filled == r.newly_inundated_area_km2_filled]
 
-    notes = [f"مصدر الصور: القمر الصناعي Sentinel-2 (دقة 10 م) عبر Microsoft Planetary Computer. فترة الفيضان المبحوثة: {L(cfg.event[0])} إلى {L(cfg.event[1])}.",
-             f"مرجع المقارنة (قبل الفيضان): {base_txt}.",
+    source = ("مصدر الصور: رادار القمر الصناعي " + L("Sentinel-1") + " (دقة 10 م، استقطاب " + L("VV") + ")" if radar else
+              "مصدر الصور: القمر الصناعي Sentinel-2 (دقة 10 م)")
+    notes = [f"{source} عبر Microsoft Planetary Computer. فترة الغمر المبحوثة: {L(cfg.event[0])} إلى {L(cfg.event[1])}.",
+             f"مرجع المقارنة (قبل الغمر): {base_txt}.",
              "يقيس التقرير مساحة المياه السطحية فقط، ولا يقيس العمق أو التصريف.",
-             "الغيوم وظلالها لا تُحتسب يابسة. المناطق المحجوبة تُذكر كنسبة غير مرصودة.",
+             ("الرادار يخترق الغيوم. حدوده: الأرض الملساء والإسفلت وظل الرادار قد تظهر ماءً، والرياح قد تخفي الماء، والماء تحت النخيل قد لا يظهر."
+              if radar else "الغيوم وظلالها لا تُحتسب يابسة. المناطق المحجوبة تُذكر كنسبة غير مرصودة."),
              "الأرقام نتيجة تصنيف آلي للصور، وهي تقدير جيد للمساحة وليست مسحاً ميدانياً. للقرار المهم قارنها بصور أو قياسات ميدانية.",
              "خطّ النهر من OpenStreetMap (© مساهمو OpenStreetMap، ترخيص ODbL). الارتفاعات من Copernicus DEM وغطاء الأرض من ESA WorldCover."]
     if extras.get("parts"):
-        notes.insert(0, f"المقطع طويل ({_f(st['length_km'], 0)} كم)، فنُفّذ التحليل على {extras['parts']} أجزاء (نحو 40 كم لكل جزء) ثم دُمجت النتائج في هذا التقرير. تفاصيل كل جزء في المجلد parts.")
+        notes.insert(0, f"المقطع طويل ({_f(float(sec.actual_length_km.sum()), 0)} كم)، فنُفّذ التحليل على {extras['parts']} أجزاء (نحو 40 كم لكل جزء) ثم دُمجت النتائج في هذا التقرير. تفاصيل كل جزء في المجلد parts.")
         if top_rows:
             read.append("أكثر القطاعات غمراً (بالكيلومتر على مجرى النهر): " + "، ".join(f"{r[0]} ({r[1]} كم²)" for r in top_rows[:3]) + ".")
     if msgs:
-        notes += [m for m in msgs if m and "stored" not in m.lower()][:2]
+        skip = gap["ids"] if gap else []                    # said in Arabic below, not as raw engine messages
+        notes += [m for m in msgs if m and "stored" not in m.lower() and not any(i in m for i in skip) and not m.startswith("Part ")][:2]
+    warning = ""
+    if gap:
+        warning = (f"تنبيه: {_f(gap['km'], 0)} كم من أصل {_f(gap['total_km'], 0)} كم لم تُرصد ({gap['where']})، {gap['reason']}. "
+                   "هذا الجزء خارج كل الأرقام، ولا يعني عدم وجود غمر فيه.")
+        notes.insert(0, f"قطاعات لم تُرصد: {gap['n']} من {gap['n_all']} ({gap['where']}). السبب: {gap['reason']}. جرّب مدة أطول أو تاريخاً آخر.")
 
     summary = {
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "engine_version": __version__, "runtime_s": seconds,
         "title": "تقرير المساحات المغمورة على نهر الفرات",
         "subtitle": where,
-        "meta": [("منطقة الدراسة", where), ("طول المقطع", f"{_f(st['length_km'], 1)} كم"),
-                 ("فترة الفيضان", f"{L(cfg.event[0])} إلى {L(cfg.event[1])}"), ("المقارنة مع", base_txt),
-                 ("أفضل تاريخ رصداً", f"{L(best['date'])} (تغطية {best['comparable_pct']:.0f}٪)" if best else "-")],
+        "warning": warning, "unobserved_spans": gap["spans"] if gap else [],
+        "meta": [("منطقة الدراسة", where), ("طول المقطع", f"{_f(float(sec.actual_length_km.sum()), 1)} كم"),
+                 ("فترة الغمر", f"{L(cfg.event[0])} إلى {L(cfg.event[1])}"), ("المقارنة مع", base_txt),
+                 ("أفضل تاريخ رصداً", f"{L(best['date'])} (تغطية {best['comparable_pct']:.0f}٪)" if best else "-")]
+                + _flow_rows(cfg) + ([("نوع الصور", "رادار " + L("Sentinel-1") + " (يرى خلال الغيوم)")] if radar else []),
         "kpis": [("المساحة المغمورة حديثاً", f"{_f(new_km2)} كم²"), ("بالدونم", f"{new_du:,.0f}"),
-                 ("من المساحة المحلَّلة", f"{_f(pct, 1)}٪"), ("نسبة الرصد الواضح", f"{_f(acc['valid_coverage_pct'], 1)}٪")],
+                 ("من المساحة المحلَّلة", f"{_f(pct, 1)}٪"), ("نسبة الرصد الواضح" if gap is None else "الرصد في الجزء المحسوب", f"{_f(acc['valid_coverage_pct'], 1)}٪")],
         "read": read,
         "legend": [("مياه جديدة (غمر)", COL["new"]), ("مياه دائمة في المرجع", COL["water"]), ("انحسار الماء", COL["rec"]),
                    ("مستبعد (أرض عالية/عمران)", COL["excl"]), ("حدود منطقة الدراسة" if st["given"] else "خط النهر", COL["aoi"] if st["given"] else "#14289f")],
-        "date_table_head": ["التاريخ", "غمر جديد (كم²)", "مياه الفيضان الكلية (كم²)", "نسبة الرصد٪"],
+        "date_table_head": ["التاريخ", "غمر جديد (كم²)", "مياه الغمر الكلية (كم²)", "نسبة الرصد٪"],
         "date_table": [[L(r["date"]), _f(r["new_km2"]), _f(r["event_water_km2"]), f"{r['observed_pct']:.0f}"] for r in rows]
                       + [["النتيجة النهائية (دمج التواريخ)", _f(new_km2), "-", f"{acc['valid_coverage_pct']:.0f}"]],
         "baseline_water_km2": st["baseline_water_km2"],
-        "chart_note": "العمودان: الأحمر البرتقالي = غمر جديد، الأزرق الفاتح = مياه الفيضان الكلية. الخط المتقطع = مساحة مياه المرجع. النقاط الرمادية = نسبة الرصد (٪، المحور الأيمن).",
+        "chart_note": "العمودان: الأحمر البرتقالي = غمر جديد، الأزرق الفاتح = مياه الغمر الكلية. الخط المتقطع = مساحة مياه المرجع. النقاط الرمادية = نسبة الرصد (٪، المحور الأيمن).",
         "accuracy_rows": acc_rows, "accuracy_note": acc_note,
         "top_head": ["القطاع", "غمر جديد (كم²)", "الرصد"], "top_rows": top_rows,
         "notes": notes, "images": images,
@@ -328,8 +429,8 @@ def write_html(path: Path, s: dict) -> None:
 .lg{{display:inline-block;margin-left:12px}}.lg i{{display:inline-block;width:12px;height:12px;margin-left:4px;vertical-align:middle;border:1px solid #888}}
 .box{{background:#fff8e6;border-right:4px solid #e69100;padding:5px 10px;margin:6px 0}}ul{{margin:3px 0;padding-right:18px}}img{{display:block;margin:4px auto}}.ft{{color:#777;font-size:9.5px;margin-top:6px}}</style></head><body>
 <div class="page"><h1>{e(s['title'])}</h1><p class="sub">{e(s['subtitle'])}</p>
-<table>{meta}</table><div class="kp">{kp}</div>
-<h2>خريطة الغمر</h2>{img('map')}<div>{leg}</div>{('<h2>الغمر على طول النهر (كل قطاع 10 كم)</h2>' + img('chart_sections')) if 'chart_sections' in s['images'] else ''}
+<table>{meta}</table><div class="kp">{kp}</div>{('<div class="box"><b>' + e(s["warning"]) + '</b></div>') if s.get("warning") else ''}
+<h2>خريطة الغمر</h2>{img('map')}<div>{leg}</div>{('<h2>الغمر على طول النهر (كل قطاع 10 كم' + ('، البنفسجي لم يُرصد' if s.get('warning') else '') + ')</h2>' + img('chart_sections')) if 'chart_sections' in s['images'] else ''}
 <h2>ماذا تعني الأرقام؟</h2><ul>{''.join(f'<li>{e(x)}</li>' for x in s['read'])}</ul></div>
 <div class="page"><h2>المساحات المغمورة حسب التاريخ ومقارنتها</h2>{img('chart_dates')}<p class="sub">{e(s['chart_note'])}</p>
 <table><tr>{dh}</tr>{dr}</table>
@@ -337,29 +438,63 @@ def write_html(path: Path, s: dict) -> None:
 <h2>الدقة وجودة النتيجة</h2><table>{ar}</table><div class="box">{e(s['accuracy_note'])}</div>
 <h2>أكثر القطاعات غمراً</h2><table><tr>{th}</tr>{tr}</table>
 <h2>معلومات مهمة</h2><ul>{''.join(f'<li>{e(x)}</li>' for x in s['notes'])}</ul>
-<p class="ft">أُنشئ في {e(s['generated'])} بواسطة أداة Euphrates Flood Monitor {e(s['engine_version'])}. للطباعة: افتح الملف في المتصفح واختر طباعة ثم حفظ كـ PDF.</p></div>
+<p class="ft">أُنشئ في {e(s['generated'])} بواسطة أداة Euphrates Inundation Monitor {e(s['engine_version'])}. للطباعة: افتح الملف في المتصفح واختر طباعة ثم حفظ كـ PDF.</p></div>
+{priority_html(s["priority"]) if s.get("priority") else ''}
 </body></html>"""
     path.write_text(doc, encoding="utf-8")
 
 
-def write_report(cfg, run_dir: Path, tab, extras, prov, msgs, arr, rgb, ggrid, aoi_geom, route_geom, seconds) -> dict:
+def _legend_missed(s: dict) -> dict:
+    if s.get("warning"):                                # a sixth entry: shorten the long one so none wraps
+        s["legend"] = [("مستبعد" if c == COL["excl"] else t, c) for t, c in s["legend"]] + [("لم يُرصد", COL["missed"])]
+    return s
+
+
+def _priority(cfg, run_dir, msgs):
+    """The places that deserve attention, as the report shows them. A failure here never costs the report."""
+    if not getattr(cfg, "priority", True):
+        return None
+    try:
+        from . import priority
+        return priority.for_report(priority.compute(run_dir, assets=cfg.assets or []))
+    except Exception as e:
+        msgs.append(f"The priority list could not be worked out: {e}")
+        return None
+
+
+def priority_html(p: dict) -> str:
+    e = html.escape
+    head = "".join(f"<th>{e(h)}</th>" for h in p["head"])
+    rows = "".join("<tr>" + "".join(f"<td>{e(str(x))}</td>" for x in r) + "</tr>" for r in p["rows"])
+    table = f"<table><tr>{head}</tr>{rows}</table>" if p["rows"] else ""
+    return (f'<div class="page"><h2>{e(p["title"])}</h2><p class="sub">{e(p["line"])}</p>{table}'
+            f'<h2>كيف حُددت الدرجة؟</h2><ul>{"".join(f"<li>{e(x)}</li>" for x in p["rules"] + p["notes"])}</ul></div>')
+
+
+def write_report(cfg, run_dir: Path, tab, extras, prov, msgs, arr, rgb, ggrid, aoi_geom, route_geom, seconds, missed=None) -> dict:
     folder = Path(run_dir) / "report"
-    images = make_figures(folder, extras, arr, rgb, ggrid, aoi_geom, route_geom)
-    s = build_summary(cfg, tab, extras, prov, msgs, images, seconds)
+    images = make_figures(folder, extras, arr, rgb, ggrid, aoi_geom, route_geom, missed)
+    places = _priority(cfg, run_dir, msgs)
+    s = _legend_missed(build_summary(cfg, tab, extras, prov, msgs, images, seconds))
+    if places:
+        s["priority"] = places
     (folder / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     write_html(folder / "تقرير_الغمر.html", s)
     return {"report_ar": str(folder / "تقرير_الغمر.html"), "summary": str(folder / "summary.json"), **{k: v for k, v in images.items()}}
 
 
-def write_report_long(cfg, run_dir: Path, tab, extras, msgs, gpkg: Path, seconds) -> dict:
+def write_report_long(cfg, run_dir: Path, tab, extras, msgs, gpkg: Path, seconds, missed=None) -> dict:
     """Report for a run made of several parts: overview map from the vectors, chart by date, chart along the river."""
     folder = Path(run_dir) / "report"
     folder.mkdir(parents=True, exist_ok=True)
     images = {}
-    images.update(map_from_vectors(folder, gpkg))
+    images.update(map_from_vectors(folder, gpkg, missed=missed))
     images.update(chart_dates(folder, extras))
     images.update(chart_sections(folder, tab))
-    s = build_summary(cfg, tab, extras, {}, msgs, images, seconds)
+    places = _priority(cfg, run_dir, msgs)
+    s = _legend_missed(build_summary(cfg, tab, extras, {}, msgs, images, seconds))
+    if places:
+        s["priority"] = places
     (folder / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     write_html(folder / "تقرير_الغمر.html", s)
     return {"report_ar": str(folder / "تقرير_الغمر.html"), "summary": str(folder / "summary.json"), **images}

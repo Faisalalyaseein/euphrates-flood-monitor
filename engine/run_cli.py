@@ -14,6 +14,7 @@ The request file holds: {"config": <AnalysisConfig dict>, "river": null | {"path
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -29,7 +30,7 @@ def _preview(req, rv, route, info, cfg, rcfg) -> int:
     """Stretch preview: snapped points and the river line between them, with length and the speed-limit verdict."""
     import geopandas as gpd
     from shapely.geometry import Point
-    out = Path(cfg.out_dir) / "stretch_preview"
+    out = Path(cfg.out_dir) / "stretch_preview"   # cfg.out_dir is the _tmp folder when the QGIS tool asks
     out.mkdir(parents=True, exist_ok=True)
     f = out / "stretch.gpkg"
     if f.exists():
@@ -50,11 +51,57 @@ def _preview(req, rv, route, info, cfg, rcfg) -> int:
 
 
 def main(argv) -> int:
-    from . import pipeline as P, river as R, s2
+    from . import guard
 
     req = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
+    child = bool(os.environ.get("EFM_CHILD"))
+    analysis = not any(req.get(k) for k in ("review", "priority", "check", "preview"))
+    if analysis and not child and os.environ.get("EFM_GUARD") != "0":
+        # the work runs in a child, which is started again if a download hangs
+        env = dict(os.environ)
+        root = str(Path(__file__).resolve().parents[1])
+        env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        return guard.supervise([sys.executable, "-m", "engine.run_cli", str(argv[1])], _emit, env)
+    if child:
+        guard.watch_parent(int(os.environ["EFM_PARENT"]))
+        guard.start_watch(_emit)
+    from . import pipeline as P, river as R, s2
+
+    if req.get("review"):                              # review of a finished run: no search, no download
+        from . import review
+        try:
+            _emit(**review.run(req))
+        except Exception as e:
+            _emit(type="error", message=str(e))
+            return 2
+        return 0
+    if req.get("priority"):                            # rank the places of a finished run again, for example with own layers
+        from . import priority
+        try:
+            _emit(**priority.run(req))
+        except Exception as e:
+            _emit(type="error", message=str(e))
+            return 2
+        return 0
+    if req.get("confirm"):                             # compare a radar result with later optical pictures
+        from . import confirm, priority
+        try:
+            confirm.run(req["confirm"], progress=lambda m, f: _emit(type="progress", message=m, fraction=f))
+            _emit(**priority.run({"priority": req["confirm"]}))
+        except Exception as e:
+            _emit(type="error", message=str(e))
+            return 2
+        return 0
     cfg = P.AnalysisConfig.from_dict(req["config"])
     rcfg = R.CorridorConfig(buffer_m=cfg.buffer_m, section_km=cfg.section_km)
+    if req.get("check"):                               # image dates only: nothing is downloaded or written
+        from . import check
+        try:
+            _emit(**check.run(req, cfg, rcfg))
+        except Exception as e:
+            _emit(type="error", message=str(e))
+            return 2
+        return 0
     try:
         if req.get("river"):
             rv = req["river"]
@@ -123,6 +170,29 @@ def main(argv) -> int:
     except (R.RouteError, s2.DateRangeError, s2.ImageryError) as e:
         _emit(type="error", message=str(e))
         return 2
+    if res.status == "ok" and res.run_dir:
+        from . import flowlog
+        try:
+            log = flowlog.record(cfg.out_dir, res.run_dir, cfg, res.table)
+            if log:
+                res.files["discharge_log"] = str(log)
+        except OSError as e:                      # for example the log is open in Excel
+            res.messages.append(f"The discharge figures could not be added to the log (is it open?): {e}")
+        if cfg.sensor == "s1":
+            from . import confirm, priority
+            try:                                   # pictures may not exist yet; the button does it again later
+                confirm.run(res.run_dir, progress=lambda m, f: _emit(type="progress", message=m, fraction=0.95))
+                priority.run({"priority": str(res.run_dir)})
+            except Exception as e:
+                res.messages.append(f"The optical comparison could not be made now: {e}")
+        from . import dashboard
+        try:
+            res.files["dashboard"] = str(dashboard.build(res.run_dir))
+        except Exception as e:                     # the results stand without the extra page
+            res.messages.append(f"The dashboard page could not be built: {e}")
+        if not (res.checks or {}).get("failed_parts"):     # a part that failed may be run again: keep the finished ones
+            from . import storage
+            storage.drop_duplicates(res.run_dir)
     out = {"type": "result", "status": res.status, "run_dir": str(res.run_dir) if res.run_dir else None,
            "messages": res.messages, "files": {k: v for k, v in res.files.items() if isinstance(v, str)},
            "corridor": None, "flags": [], "extras": {k: v for k, v in (res.extras or {}).items() if k in ("by_date", "accuracy", "validation")}}

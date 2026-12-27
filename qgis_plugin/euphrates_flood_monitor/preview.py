@@ -47,7 +47,7 @@ class StretchPreviewAlgorithm(QgsProcessingAlgorithm):
         return self.tr("1. Check the stretch (preview, no imagery) | فحص المقطع قبل التحليل")
 
     def group(self):
-        return self.tr("Flood monitoring")
+        return self.tr("Inundation monitoring")
 
     def groupId(self):
         return "floodmonitoring"
@@ -84,7 +84,8 @@ class StretchPreviewAlgorithm(QgsProcessingAlgorithm):
 
     def processAlgorithm(self, parameters, context, feedback):
         out = Path(self.parameterAsString(parameters, self.OUT, context))
-        out.mkdir(parents=True, exist_ok=True)
+        tmp = out / "_tmp"                        # previews are temporary: kept apart from the results
+        tmp.mkdir(parents=True, exist_ok=True)
         ll = QgsCoordinateReferenceSystem("EPSG:4326")
         p0, p1 = (self.parameterAsPoint(parameters, k, context, ll) for k in (self.START, self.END))
         rv = {"path": str(engine_root() / "data" / "euphrates_osm.gpkg"), "layer": None, "network": True,
@@ -93,14 +94,14 @@ class StretchPreviewAlgorithm(QgsProcessingAlgorithm):
         if layer is not None:
             opts = QgsVectorFileWriter.SaveVectorOptions()
             opts.driverName, opts.layerName = "GPKG", "river_input"
-            f = out / "river_input.gpkg"
+            f = tmp / "river_input.gpkg"
             res = QgsVectorFileWriter.writeAsVectorFormatV3(layer, str(f), context.transformContext(), opts)
             if res[0] != QgsVectorFileWriter.NoError:
                 raise QgsProcessingException(self.tr("Could not read the river layer: ") + str(res[1]))
             rv.update(path=str(f), layer="river_input")
-        req = {"config": {"out_dir": str(out), "allow_long": self.parameterAsBool(parameters, self.LONG, context)},
+        req = {"config": {"out_dir": str(tmp), "allow_long": self.parameterAsBool(parameters, self.LONG, context)},
                "river": rv, "scope": {"mode": "whole"}, "preview": True}
-        rf = out / "preview_request.json"
+        rf = tmp / "preview_request.json"
         rf.write_text(json.dumps(req, indent=2), encoding="utf-8")
         try:
             root = engine_root()

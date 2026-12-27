@@ -8,7 +8,7 @@ from . import engine_loader as EL
 class InstallDialog(QDialog):
     def __init__(self, missing, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Euphrates Flood Monitor: installing requirements | تثبيت المتطلبات")
+        self.setWindowTitle("Euphrates Inundation Monitor: installing requirements | تثبيت المتطلبات")
         self.resize(720, 420)
         self.missing, self.ok = missing, False
         lay = QVBoxLayout(self)
@@ -70,10 +70,10 @@ def ensure_requirements(parent=None, ask=True) -> bool:
         return True
     fixable = EL.installable(miss)
     if not fixable or any(m == "osgeo" for m in miss):
-        QMessageBox.warning(parent, "Euphrates Flood Monitor", EL.install_hint(miss))
+        QMessageBox.warning(parent, "Euphrates Inundation Monitor", EL.install_hint(miss))
         return False
     if ask:
-        r = QMessageBox.question(parent, "Euphrates Flood Monitor",
+        r = QMessageBox.question(parent, "Euphrates Inundation Monitor",
                                  "Some Python packages are missing: " + ", ".join(fixable) + ".\nInstall them now (internet needed, a few minutes)?\n\n"
                                  "ينقص QGIS بعض المكتبات. هل تريد تثبيتها الآن؟ (يحتاج إنترنت)", QMessageBox.Yes | QMessageBox.No)
         if r != QMessageBox.Yes:

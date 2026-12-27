@@ -17,10 +17,10 @@ class FloodProvider(QgsProcessingProvider):
         return "euphratesflood"
 
     def name(self):
-        return "Euphrates Flood Monitor"
+        return "Euphrates Inundation Monitor"
 
     def longName(self):
-        return "Euphrates Flood Monitor (Sentinel-2 flood change)"
+        return "Euphrates Inundation Monitor (Sentinel-2 inundation change)"
 
     def icon(self):
         p = Path(__file__).with_name("icon.svg")

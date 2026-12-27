@@ -69,7 +69,7 @@ class AddRiverAlgorithm(QgsProcessingAlgorithm):
         return self.tr("0. Add the Euphrates river to the map | أضف نهر الفرات إلى الخريطة")
 
     def group(self):
-        return self.tr("Flood monitoring")
+        return self.tr("Inundation monitoring")
 
     def groupId(self):
         return "floodmonitoring"
@@ -110,7 +110,7 @@ def build_start_project(project=None):
     """Fill a (new, empty) project: UTM 38N, satellite basemap, the river, the stored August water (hidden), town bookmarks."""
     project = project or QgsProject.instance()
     project.setCrs(QgsCoordinateReferenceSystem("EPSG:32638"))
-    project.setTitle("Euphrates flood analysis | تحليل الغمر على نهر الفرات")
+    project.setTitle("Euphrates inundation analysis | تحليل الغمر على نهر الفرات")
     root = engine_root()
     tree = project.layerTreeRoot()
     ima = QgsRasterLayer(IMAGERY_URI, "Imagery (Esri) | صور الأقمار", "wms")

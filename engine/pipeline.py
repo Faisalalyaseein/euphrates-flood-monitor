@@ -7,6 +7,7 @@ so the same analysis can be repeated, or saved for later, without touching Pytho
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass, field, asdict, fields
 from datetime import date, datetime, timezone
@@ -22,6 +23,7 @@ from . import compat
 from . import paths as PATHS
 from . import reference as REF
 from . import river as R
+from . import s1 as S1
 from . import s2
 from . import water as W
 
@@ -64,6 +66,11 @@ class AnalysisConfig:
     masks: A.MaskConfig = field(default_factory=A.MaskConfig)
     cloud: s2.CloudMaskConfig = field(default_factory=s2.CloudMaskConfig)
     s2: s2.S2Config = field(default_factory=s2.S2Config)
+    sensor: str = "s2"                       # s2: Sentinel-2 (optical) | s1: Sentinel-1 (radar, through clouds)
+    s1: S1.S1Config = field(default_factory=S1.S1Config)
+    assets: Optional[list] = None            # own layers for the priority levels: [{"path", "layer", "name"}]
+    priority: bool = True                    # work out which places deserve attention first
+    flow: Optional[dict] = None              # optional discharge figures typed by the user (see engine/flowlog.py)
 
     # ---- (de)serialisation so a run can be saved, repeated, or sent to another interface
     def to_dict(self) -> dict:
@@ -72,7 +79,8 @@ class AnalysisConfig:
     @classmethod
     def from_dict(cls, d: dict) -> "AnalysisConfig":
         d = dict(d)
-        sub = {"water": W.WaterConfig, "clean": W.CleanConfig, "masks": A.MaskConfig, "cloud": s2.CloudMaskConfig, "s2": s2.S2Config}
+        sub = {"water": W.WaterConfig, "clean": W.CleanConfig, "masks": A.MaskConfig, "cloud": s2.CloudMaskConfig, "s2": s2.S2Config,
+               "s1": S1.S1Config}
         for k, c in sub.items():
             if k in d and isinstance(d[k], dict):
                 names = {f.name for f in fields(c)}
@@ -231,7 +239,7 @@ def check_limits(cfg: AnalysisConfig, sel, e0: date, e1: date) -> None:
     """Rules that keep runs fast. Raise with a message that says what to change."""
     days = (e1 - e0).days + 1
     if days > cfg.max_event_days:
-        raise s2.DateRangeError(f"The flood period is {days} days; the limit is {cfg.max_event_days}. "
+        raise s2.DateRangeError(f"The inundation period is {days} days; the limit is {cfg.max_event_days}. "
                                 "Shorten it (one month is enough to find a clear image).")
     length = float(sel["actual_length_km"].sum())
     if length > cfg.max_stretch_km + 0.5 and not cfg.allow_long:
@@ -277,11 +285,11 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
     e0, e1 = (date.fromisoformat(x) for x in cfg.event)
     msgs: list[str] = []
     checks_dates = {"baseline": s2.check_dates(b0, b1, today), "event": s2.check_dates(e0, e1, today)}
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    stamp = os.environ.get("EFM_STAMP") or datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     name = cfg.run_name or f"run_{e0:%Y%m%d}_{e1:%Y%m%d}_{stamp}"
     run_dir = Path(cfg.out_dir) / name
     if (e1 - e0).days + 1 > cfg.max_event_days:
-        raise s2.DateRangeError(f"The flood period is {(e1 - e0).days + 1} days; the limit is {cfg.max_event_days}. "
+        raise s2.DateRangeError(f"The inundation period is {(e1 - e0).days + 1} days; the limit is {cfg.max_event_days}. "
                                 "Shorten it (one month is enough to find a clear image).")
     if any(v["status"] == "future" for v in checks_dates.values()):
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -309,7 +317,8 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
            "baseline_water": np.full(shape_g, 255, np.uint8), "event_water_best": np.full(shape_g, 255, np.uint8),
            "event_water_max": np.full(shape_g, 255, np.uint8), "cls_filled": np.full(shape_g, 255, np.uint8),
            "event_water_filled": np.full(shape_g, 255, np.uint8), "event_source": np.full(shape_g, 255, np.uint8),
-           "baseline_obs": np.zeros(shape_g, np.uint8), "event_obs": np.zeros(shape_g, np.uint8)}
+           "baseline_obs": np.zeros(shape_g, np.uint8), "event_obs": np.zeros(shape_g, np.uint8),
+           "wet_count": np.full(shape_g, 255, np.uint8), "landcover": np.zeros(shape_g, np.uint8)}
     rgb = {}
     if cfg.export_truecolor:
         rgb["event"] = np.zeros((3,) + shape_g, np.uint8)
@@ -324,6 +333,7 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
     if aoi is not None:
         vec["study_area"].append(gpd.GeoDataFrame({"segment_id": ["study_area"]}, geometry=[aoi], crs=crs))
     rows, obs_rows, prov = [], [], {}
+    radar = cfg.sensor == "s1"
     timing = {"search_and_pick_s": 0.0, "read_event_s": 0.0, "read_baseline_s": 0.0, "masks_s": 0.0, "classify_s": 0.0}
     seg_list = list(sel.itertuples(index=False))
     catalog = catalog or s2.open_catalog(cfg.s2.http_timeout_s)
@@ -351,38 +361,53 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
             _, rv_ = ref.window(grid)
             if (rv_ & rmask).sum() < 0.5 * max(int(rmask.sum()), 1):
                 sec_ref = None
-                msgs.append(f"{sid}: the stored baseline does not cover this section; its baseline images were downloaded.")
+                msgs.append(f"{sid}: the stored water map does not cover this section." if radar else
+                            f"{sid}: the stored baseline does not cover this section; its baseline images were downloaded.")
+        rad = pe = pb = None
         try:
-            # ---- flood period: choose the cleanest dates from the cheap scene classification, then read only those
-            t = time.time()
-            scenes, info = s2.search_scenes(poly, crs, e0, e1, cfg.s2, catalog)
-            chosen, pick_rows, pick_note = ([], [], "")
-            if scenes:
-                chosen, pick_rows, pick_note = s2.pick_clear_scenes(scenes, poly, crs, cache, cfg.s2, cfg.cloud, cfg.event_target_clear_pct,
-                                                                   cfg.max_dates_event or 3, cancel)
-            timing["search_and_pick_s"] += time.time() - t
-            t = time.time()
-            pe = s2.build_period("event", poly, crs, e0, e1, cache, cfg.s2, cfg.cloud, cfg.min_valid_cover_pct, sub, cancel, catalog, grid,
-                                 None, scenes_override=chosen, extra_msgs=list(info["messages"]) + ([pick_note] if pick_note else []))
-            timing["read_event_s"] += time.time() - t
-            pb = None
-            if sec_ref is None:
+            if radar:
+                # ---- radar: flood passes and the baseline passes of the same orbits
                 t = time.time()
-                pb = s2.build_period("baseline", poly, crs, b0, b1, cache, cfg.s2, cfg.cloud, cfg.min_valid_cover_pct, sub, cancel, catalog,
-                                     grid, cfg.max_dates_baseline)
-                timing["read_baseline_s"] += time.time() - t
+                rad = S1.load(poly, crs, grid, (b0, b1), (e0, e1), cache, cfg.s1, cfg.s2, catalog, cancel, sub, cfg.min_valid_cover_pct)
+                timing["read_event_s"] += time.time() - t
+            else:
+                # ---- flood period: choose the cleanest dates from the cheap scene classification, then read only those
+                t = time.time()
+                scenes, info = s2.search_scenes(poly, crs, e0, e1, cfg.s2, catalog)
+                chosen, pick_rows, pick_note = ([], [], "")
+                if scenes:
+                    chosen, pick_rows, pick_note = s2.pick_clear_scenes(scenes, poly, crs, cache, cfg.s2, cfg.cloud, cfg.event_target_clear_pct,
+                                                                       cfg.max_dates_event or 3, cancel)
+                timing["search_and_pick_s"] += time.time() - t
+                t = time.time()
+                pe = s2.build_period("event", poly, crs, e0, e1, cache, cfg.s2, cfg.cloud, cfg.min_valid_cover_pct, sub, cancel, catalog, grid,
+                                     None, scenes_override=chosen, extra_msgs=list(info["messages"]) + ([pick_note] if pick_note else []))
+                timing["read_event_s"] += time.time() - t
+                if sec_ref is None:
+                    t = time.time()
+                    pb = s2.build_period("baseline", poly, crs, b0, b1, cache, cfg.s2, cfg.cloud, cfg.min_valid_cover_pct, sub, cancel, catalog,
+                                         grid, cfg.max_dates_baseline)
+                    timing["read_baseline_s"] += time.time() - t
         except s2.ImageryError as e:
             rows.append(_failed_row(segd, str(e))); msgs.append(f"{sid}: {e}")
             continue
-        for r in pe.observations:
-            obs_rows.append({"segment_id": sid, "period": "event", **r})
-        if pb is not None:
+        if radar:
+            obs_rows += [{"segment_id": sid, **r} for r in rad.observations]
+            if not rad.event:
+                which = "baseline" if any(r["period"] == "event" and r["used"] for r in rad.observations) else "event"
+                why = f"{which}: {' '.join(rad.messages) or 'no usable radar image'}"
+                rows.append(_failed_row(segd, why)); msgs.append(f"{sid}: {why}")
+                continue
+        else:
+            for r in pe.observations:
+                obs_rows.append({"segment_id": sid, "period": "event", **r})
+        if not radar and pb is not None:
             for r in pb.observations:
                 obs_rows.append({"segment_id": sid, "period": "baseline", **r})
-        else:
+        elif not radar:
             obs_rows.append({"segment_id": sid, "period": "baseline", "date": ",".join(sec_ref.meta.get("dates", [])), "scene_ids": "stored reference",
                              "valid_cover_pct": float("nan"), "cloud_masked_pct": float("nan"), "used": True})
-        if not pe.obs or (pb is not None and not pb.obs):
+        if not radar and (not pe.obs or (pb is not None and not pb.obs)):
             why = "; ".join(f"{p.label}: {' '.join(p.messages) or 'no usable imagery'}" for p in (pb, pe) if p is not None and not p.obs)
             rows.append(_failed_row(segd, why)); msgs.append(f"{sid}: {why}")
             continue
@@ -400,16 +425,24 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
         # ---- water classification, exclusion and cleaning
         t = time.time()
         seed = _river_seed(route, poly, grid, cfg.clean.seed_m)
-        oe = W.classify_period(pe.obs, cfg.water, clean=cfg.clean, res=res_m, seed=seed)
-        W.apply_exclusion(oe, excl)
-        if sec_ref is not None:
+        if radar:
+            known_w, known_v = sec_ref.window(grid) if sec_ref is not None else (None, None)
+            oe, ob, bw, bv, bn = S1.classify(rad, cfg.s1, known_w, known_v)
+            W.apply_exclusion(oe, excl); W.apply_exclusion(ob, excl)
+            bv = bv & ~excl
+            bw = bw & bv
+            base_dates = sorted({str(d) for _, days, _ in rad.baseline.values() for d in days})
+        else:
+            oe = W.classify_period(pe.obs, cfg.water, clean=cfg.clean, res=res_m, seed=seed)
+            W.apply_exclusion(oe, excl)
+        if not radar and sec_ref is not None:
             bw, bv = sec_ref.window(grid)
             bv = bv & ~excl
             bw = bw & bv
             bn = bv.astype(np.uint8)
             ob = []
             base_dates = sec_ref.meta.get("dates", [])
-        else:
+        elif not radar:
             ob = W.classify_period(pb.obs, cfg.water, clean=cfg.clean, res=res_m, seed=seed)
             W.apply_exclusion(ob, excl)
             bw, bv, _, bn = W.baseline_water(ob, cfg.water)
@@ -442,8 +475,9 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
         edge = W.edge_flag(best.water, best.valid, ring & analysis, cfg.water)
         unc = W.uncertainty(oe, best.water, analysis, res_m)
         timing["classify_s"] += time.time() - t
-        msg_section = list(pe.messages) + (list(pb.messages) if pb is not None else []) + list(minfo["warnings"])
-        row = _section_row(segd, st_b, st_m, edge, unc, pe.obs, base_dates, str(best.obs_date), best_cov, segd["geometry_quality"], msg_section)
+        ev_obs = oe if radar else pe.obs
+        msg_section = (list(rad.messages) if radar else list(pe.messages) + (list(pb.messages) if pb is not None else [])) + list(minfo["warnings"])
+        row = _section_row(segd, st_b, st_m, edge, unc, ev_obs, base_dates, str(best.obs_date), best_cov, segd["geometry_quality"], msg_section)
         n_rm, n_ex = int(rmask.sum()), int((excl & rmask).sum())
         row["section_area_km2"] = round(n_rm * pxa, 4)
         row["analysis_area_km2"] = round(int(analysis.sum()) * pxa, 4)
@@ -479,9 +513,16 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
             "event_fill_dates": ",".join(str(d) for k, d in enumerate(fill_dates) if k > 0 and bool(((src_f == k) & analysis).any()))})
         row["_px"]["comparable_filled"] = st_f["comparable_px"]
         rows.append(row)
-        prov[sid] = {"baseline": ({"source": "stored reference", "dates": base_dates, "reference_dir": str(cfg.reference_dir)} if sec_ref is not None else
-                                  {"source": "downloaded", "dates": [str(o.obs_date) for o in pb.obs], "scene_ids": [x for o in pb.obs for x in o.scene_ids]}),
-                     "event": {"dates": [str(o.obs_date) for o in pe.obs], "scene_ids": [x for o in pe.obs for x in o.scene_ids],
+        if radar:
+            base_prov = {"source": "radar+reference" if sec_ref is not None else "radar", "dates": base_dates,
+                         "scene_ids": [x for _, _, ids in rad.baseline.values() for x in ids], "orbits": sorted(rad.baseline)}
+            pick_rows = []
+        elif sec_ref is not None:
+            base_prov = {"source": "stored reference", "dates": base_dates, "reference_dir": str(cfg.reference_dir)}
+        else:
+            base_prov = {"source": "downloaded", "dates": [str(o.obs_date) for o in pb.obs], "scene_ids": [x for o in pb.obs for x in o.scene_ids]}
+        prov[sid] = {"baseline": base_prov,
+                     "event": {"dates": [str(o.obs_date) for o in ev_obs], "scene_ids": [x for o in ev_obs for x in o.scene_ids],
                                "date_choice": pick_rows},
                      "event_best_date": str(best.obs_date), "event_fill_dates_priority": [str(d) for d in fill_dates],
                      "masks": {k: minfo[k] for k in ("terrain", "builtup", "terrain_px", "builtup_px")},
@@ -502,7 +543,14 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
         _paste(arr["event_water_max"], ggrid, enc(mw, mv), grid, rmask)
         _paste(arr["baseline_obs"], ggrid, bn, grid, rmask)
         _paste(arr["event_obs"], ggrid, en, grid, rmask)
-        if cfg.export_truecolor:
+        _paste(arr["wet_count"], ggrid, np.sum([o.water & o.valid for o in oe], axis=0).astype(np.uint8), grid, rmask)
+        if minfo.get("landcover") is not None:           # kept beyond the corridor edge: buildings nearby matter
+            _paste(arr["landcover"], ggrid, minfo["landcover"], grid)
+        if cfg.export_truecolor and radar:
+            pic = S1.picture(rad, best.obs_date)
+            if pic is not None:
+                _paste(rgb["event"], ggrid, pic, grid, rmask)
+        elif cfg.export_truecolor:
             _paste(rgb["event"], ggrid, _rgb8(pe.composite), grid, rmask)
             if pb is not None and "baseline" in rgb:
                 _paste(rgb["baseline"], ggrid, _rgb8(pb.composite), grid, rmask)
@@ -518,7 +566,7 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
                 g = W.vectorize(m, grid)
                 g["segment_id"] = sid
                 vec[k].append(g)
-        del pb, pe, ob, oe
+        del pb, pe, ob, oe, rad
 
     if "baseline" in rgb and not rgb["baseline"].any():
         del rgb["baseline"]                      # stored reference used everywhere: no baseline picture was downloaded

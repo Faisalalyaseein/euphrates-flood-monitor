@@ -21,8 +21,9 @@ import numpy as np
 from osgeo import gdal
 from scipy import ndimage
 from scipy.spatial import cKDTree
+import shapely
 
-from . import s2
+from . import guard, s2
 
 gdal.UseExceptions()
 DEM_COLLECTION, WC_COLLECTION = "cop-dem-glo-30", "esa-worldcover"
@@ -77,10 +78,14 @@ def _warp_to_grid(hrefs: list[str], grid: s2.Grid, out: Path, resample: str, dty
     err = None
     for k in range(cfg.retries):
         try:
-            gdal.BuildVRT(vrt, ["/vsicurl/" + h for h in hrefs])
+            if tmp.exists():                         # left by a try that was cut off
+                tmp.unlink()
+            with guard.reading(out.name):
+                gdal.BuildVRT(vrt, ["/vsicurl/" + h for h in hrefs])
             opts = gdal.WarpOptions(format="GTiff", outputBounds=grid.bounds, xRes=grid.res, yRes=grid.res, dstSRS=grid.crs,
                                     resampleAlg=resample, outputType=dtype, creationOptions=["COMPRESS=DEFLATE", "TILED=YES"])
-            gdal.Warp(str(tmp), vrt, options=opts)
+            with guard.reading(out.name):
+                gdal.Warp(str(tmp), vrt, options=opts)
             os.replace(tmp, out)
             gdal.Unlink(vrt)
             ds = gdal.Open(str(out)); a = ds.GetRasterBand(1).ReadAsArray(); ds = None
@@ -110,7 +115,10 @@ def height_above_river(dem: np.ndarray, grid: s2.Grid, route, cfg: MaskConfig):
     """Elevation minus the river-surface elevation at the nearest centerline sample. Returns (hand, distance_m) or None
     when no centerline sample falls inside the DEM window."""
     ds = np.arange(0.0, route.length, cfg.sample_step_m)
-    pts = np.array([route.interpolate(d).coords[0] for d in ds])
+    if hasattr(shapely, "line_interpolate_point"):
+        pts = shapely.get_coordinates(shapely.line_interpolate_point(route, ds))
+    else:                                            # shapely older than 2.0
+        pts = np.array([route.interpolate(d).coords[0] for d in ds])
     cols = np.floor((pts[:, 0] - grid.x0) / grid.res).astype(int)
     rows = np.floor((grid.y0 - pts[:, 1]) / grid.res).astype(int)
     ok = (cols >= 0) & (cols < grid.nx) & (rows >= 0) & (rows < grid.ny)
@@ -165,6 +173,7 @@ def exclusion_mask(grid: s2.Grid, region, crs: str, route, cache_dir: Path, cata
             wc = read_worldcover(grid, region, crs, cache_dir, catalog, s2cfg)
             b = wc == WC_BUILTUP
             excl |= b
+            info["landcover"] = wc
             info["builtup"] = "applied"; info["builtup_px"] = int(b.sum())
         except AncillaryError as e:
             info["builtup"] = "unavailable"; info["warnings"].append(f"built-up mask not applied: {e}")

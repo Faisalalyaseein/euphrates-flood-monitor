@@ -1,0 +1,9 @@
+{
+  "_note": "عتبات درجات الأولوية. اقتراح أولي، غيّرها حسب ما تقرره المديرية. المساحة بالدونم (2500 م²) والمسافة بالمتر.",
+  "join_m": 300,
+  "asset_within_m": 100,
+  "high": {"area_dunam": 50, "farm_dunam": 20, "builtup_within_m": 100, "builtup_min_area_dunam": 1},
+  "medium": {"area_dunam": 10, "farm_dunam": 5, "builtup_within_m": 300, "persist_min_area_dunam": 5},
+  "far_from_river_m": 300,
+  "small_area_dunam": 1
+}

@@ -1,6 +1,7 @@
 """Builds the plugin zip that installs on any QGIS with Plugins > Manage and Install Plugins > Install from ZIP.
 
-  python scripts\\build_plugin_zip.py [output folder]       default: ..\\_send
+  python scripts\\build_plugin_zip.py [output folder] [--public]       default: ..\\_send
+--public leaves the partners' logos out: this is the zip that goes to GitHub.
 
 The zip holds one folder, euphrates_flood_monitor, with everything the tool needs: the QGIS plugin, the analysis engine (engine/),
 the river line (data/), the style, and the stored August reference (reference/, only if it has been built). It also writes plugins.xml, the
@@ -14,7 +15,9 @@ import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else root.parent / "_send"
+ARGS = [a for a in sys.argv[1:] if a != "--public"]
+PUBLIC = "--public" in sys.argv
+out_dir = Path(ARGS[0]) if ARGS else root.parent / "_send"
 out_dir.mkdir(parents=True, exist_ok=True)
 plug = root / "qgis_plugin" / "euphrates_flood_monitor"
 meta = (plug / "metadata.txt").read_text(encoding="utf-8")
@@ -28,7 +31,7 @@ def add_tree(z, src: Path, dst: str):
     for dp, dirs, files in os.walk(src):
         dirs[:] = [d for d in dirs if d not in SKIP]
         for f in files:
-            if f.endswith(".pyc") or f == "engine_root.txt":
+            if f.endswith(".pyc") or f == "engine_root.txt" or (PUBLIC and f.startswith("logo-")):
                 continue
             q = Path(dp) / f
             z.write(q, f"{NAME}/{dst}/{q.relative_to(src).as_posix()}".replace("//", "/"))
@@ -38,7 +41,7 @@ zp = out_dir / f"{NAME}-{ver}.zip"
 with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     add_tree(z, plug, "")
     add_tree(z, root / "engine", "engine")
-    for f in ("euphrates_osm.gpkg", "euphrates_iraq_route.gpkg"):
+    for f in ("euphrates_osm.gpkg", "euphrates_iraq_route.gpkg", "priority_rules.json"):
         z.write(root / "data" / f, f"{NAME}/data/{f}")
     add_tree(z, root / "styles", "styles")
     ref = root / "reference"
@@ -53,9 +56,9 @@ with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
 about = re.search(r"^description=(.+)$", meta, re.M).group(1).strip()
 xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <plugins>
-  <pyqgis_plugin name="Euphrates Flood Monitor" version="{ver}">
+  <pyqgis_plugin name="Euphrates Inundation Monitor" version="{ver}">
     <description><![CDATA[{about}]]></description>
-    <about><![CDATA[Arabic two-page PDF report, tables, maps and a QGIS project. Everything the tool needs is inside the plugin. Estimates from satellite images, not field-verified.]]></about>
+    <about><![CDATA[Sentinel-2 or Sentinel-1 radar, review of the result, priority places, Arabic PDF report, dashboard, printable maps. Everything the tool needs is inside the plugin. Estimates from satellite images, not field-verified.]]></about>
     <version>{ver}</version>
     <qgis_minimum_version>3.34</qgis_minimum_version>
     <homepage>{REPO}</homepage>

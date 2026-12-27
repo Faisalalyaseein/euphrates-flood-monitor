@@ -1,21 +1,22 @@
-"""QGIS Processing algorithm: flood change along a river from Sentinel-2.
+"""QGIS Processing algorithm: inundation change along a river from Sentinel-2.
 
 Thin wrapper only.
 """
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsGeometry, QgsProcessing, QgsProject, QgsProcessingAlgorithm, QgsProcessingContext,
+from qgis.core import (QgsProcessingParameterMultipleLayers, QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsGeometry, QgsProcessing, QgsProject, QgsProcessingAlgorithm, QgsProcessingContext,
                        QgsProcessingException, QgsProcessingOutputFile, QgsProcessingOutputFolder,
                        QgsProcessingOutputHtml, QgsProcessingOutputNumber, QgsProcessingParameterBoolean,
                        QgsProcessingParameterDateTime, QgsProcessingParameterDefinition, QgsProcessingParameterEnum,
                        QgsProcessingParameterExtent, QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterFolderDestination, QgsProcessingParameterNumber,
-                       QgsProcessingParameterPoint, QgsProcessingParameterVectorLayer, QgsVectorFileWriter, QgsVectorLayer)
+                       QgsProcessingParameterPoint, QgsProcessingParameterString, QgsProcessingParameterVectorLayer, QgsVectorFileWriter,
+                       QgsVectorLayer)
 from qgis.PyQt.QtCore import QCoreApplication, QDate, QDateTime, QTime
 
 from . import styling
-from .engine_loader import engine_root, python_executable, subprocess_env
+from .engine_loader import engine_module, engine_root, python_executable, subprocess_env
 
 METHODS = ["turbid", "ndwi", "mndwi", "awei_nsh", "awei_sh", "majority"]
 METHOD_LABELS = ["Turbid-aware (default) | الافتراضي: يلتقط المياه العكرة", "NDWI only | NDWI فقط", "MNDWI (uses 20 m SWIR)",
@@ -23,6 +24,9 @@ METHOD_LABELS = ["Turbid-aware (default) | الافتراضي: يلتقط الم
 STRETCH_MODES = ["Pick two points on the Euphrates (click them on the map) | اختر نقطتين على النهر",
                  "Draw the study area: a rectangle or a polygon over the river | ارسم منطقة الدراسة: مستطيل أو مضلع فوق النهر"]
 BASELINE_SOURCES = ["auto", "reference", "download"]
+SENSORS = ["s2", "s1"]
+SENSOR_LABELS = ["Sentinel-2: optical picture, blocked by clouds | بصري: تحجبه الغيوم",
+                 "Sentinel-1: radar, sees through clouds | رادار: يرى خلال الغيوم"]
 BASELINE_LABELS = ["Automatic: stored August reference if it fits, else download | تلقائي: المرجع المخزّن (آب)، وإلا تنزيل",
                    "Stored August reference only (fast) | المرجع المخزّن فقط (سريع)", "Download the baseline dates below (slower) | تنزيل صور فترة المقارنة (أبطأ)"]
 MAX_EVENT_DAYS, MAX_STRETCH_KM = 31, 40
@@ -47,20 +51,21 @@ def default_output_dir():
 AR_HELP = (
     '<div dir="rtl" style="text-align:right">'
     "<h3>ما هذه الأداة؟</h3>"
-    "<p>تقارن صور القمر الصناعي Sentinel-2 في <b>فترة الفيضان</b> بالحالة الطبيعية للنهر (المرجع)، وتحسب <b>المساحة التي غمرتها المياه حديثاً</b> "
+    "<p>تقارن صور القمر الصناعي Sentinel-2 (أو رادار Sentinel-1 للأيام الغائمة) في <b>فترة الغمر</b> بالحالة الطبيعية للنهر (المرجع)، وتحسب <b>المساحة التي غمرتها المياه حديثاً</b> "
     "وتعطيك تقريراً عربياً من صفحتين (PDF) وخرائط وجداول.</p>"
     "<h3>خطوات الاستخدام</h3><ol>"
     "<li><b>النهر جاهز على الخريطة</b> (طبقة «نهر الفرات»). لا تحتاج أي ملف.</li>"
     "<li>اختر <b>طريقة تحديد المنطقة</b>: نقطتان على النهر (بداية ونهاية)، أو ارسم <b>مستطيلاً/مضلعاً</b> حول منطقة الدراسة (يُؤخذ أعلى موضع يقطعه النهر كبداية وأسفل موضع كنهاية). النقطتان تُسحبان تلقائياً إلى خط النهر.</li>"
-    "<li>اكتب <b>تاريخ بداية ونهاية الفيضان</b> (حتى 31 يوماً). يُختار أنظف تاريخ تلقائياً.</li>"
+    "<li>اكتب <b>تاريخ بداية ونهاية الغمر</b> (حتى 31 يوماً). يُختار أنظف تاريخ تلقائياً.</li>"
     "<li>اختر <b>مجلد الحفظ</b> (يُقترح بجانب مشروعك المحفوظ)، ثم اضغط <b>تشغيل</b>.</li></ol>"
     "<h3>ماذا تحصل عليه؟</h3>"
     "<p>تقرير PDF عربي (صفحتان: الخريطة والأرقام، ثم المقارنة حسب التاريخ والدقة)، ملف قالب <b>.qpt</b> لتعديل التقرير، جداول Excel/CSV، طبقات GeoTIFF و GeoPackage، "
     "ومشروع QGIS جاهز.</p>"
     "<h3>ملاحظات مهمة</h3><ul>"
-    "<li>المقارنة تتم مع <b>الخريطة المرجعية المخزّنة</b> لمياه النهر (آب 2026)، دون تنزيل صور جديدة. ولا مشكلة إن كان الفيضان قبل تاريخ المرجع.</li>"
+    "<li>المقارنة تتم مع <b>الخريطة المرجعية المخزّنة</b> لمياه النهر (آب 2026)، دون تنزيل صور جديدة. ولا مشكلة إن كان الغمر قبل تاريخ المرجع.</li>"
     "<li>الغيوم لا تُحسب يابسة. إذا كانت نسبة الرصد أقل من 100٪ فالرقم هو الحد الأدنى.</li>"
-    "<li>تقيس الأداة مساحة المياه السطحية فقط، وليس العمق أو التصريف.</li>"
+    "<li>تقيس الأداة مساحة المياه السطحية فقط، وليس العمق أو التصريف. أرقام التصريف التي تدخلها تُكتب في التقرير وسجل محلي، ولا يُحسب منها شيء.</li>"
+    "<li><b>الرادار (Sentinel-1)</b> يرى خلال الغيوم، لكنه قد يحسب الأرض الملساء ماءً وقد لا يرى الماء تحت النخيل. راجع نتيجته قبل اعتمادها.</li>"
     "<li>لا حد لطول المقطع: يُحلَّل المقطع الطويل على أجزاء ثم تُدمج النتائج في تقرير واحد كامل.</li>"
     "<li>لقياس الدقة الفعلية أدخل (من الخيارات المتقدمة) <b>طبقة مضلعات مرجعية للغمر</b> مرسومة يدوياً.</li></ul></div>")
 
@@ -72,7 +77,9 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
     MAXEVENT = "MAX_EVENT_DATES"
     MODE, CLIP, OPENPDF = "STRETCH_MODE", "CLIP_TO_AREA", "OPEN_PDF"
     AOI_EXT, AOI_LAYER, BASEPOLY, VALID = "STUDY_EXTENT", "STUDY_LAYER", "BASELINE_POLYGONS", "VALIDATION_POLYGONS"
+    ASSETS = "OWN_ASSET_LAYERS"
     BASESRC, CONFIRM, MASKS = "BASELINE_SOURCE", "CONFIRM_LONG", "EXCLUDE_GROUND"
+    SENSOR, RELEASE, SYRIA, FLOWDATE, FLOWSRC = "SENSOR", "HADITHA_RELEASE", "SYRIA_INFLOW", "FLOW_DATE", "FLOW_SOURCE"
     LOAD, SAVEPROJ, TRUECOLOR, OUT, MAKEPDF = "LOAD_RESULTS", "SAVE_PROJECT", "TRUECOLOR", "OUTPUT_DIR", "MAKE_PDF"
     O_RUN, O_REPORT, O_CSV, O_QGZ, O_KM2, O_DUNAM, O_PDF = "RUN_FOLDER", "REPORT", "STATS_CSV", "PROJECT", "NEW_KM2", "NEW_DUNAM", "REPORT_PDF"
 
@@ -86,10 +93,10 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
         return "floodchange"
 
     def displayName(self):
-        return self.tr("2. Flood change along a river (Sentinel-2) | تحليل الغمر على النهر")
+        return self.tr("2. Inundation change along a river (Sentinel-2 or Sentinel-1) | تحليل الغمر على النهر")
 
     def group(self):
-        return self.tr("Flood monitoring")
+        return self.tr("Inundation monitoring")
 
     def groupId(self):
         return "floodmonitoring"
@@ -97,7 +104,7 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
     def shortHelpString(self):
         return AR_HELP + self.tr(
             "<hr><p><b>English.</b> Compares a <b>baseline</b> (stored August reference, or your own water polygons) with a "
-            "<b>flood-event period</b> (at most 31 days) using Sentinel-2 and measures the newly inundated surface-water area. "
+            "<b>flood-event period</b> (at most 31 days) using Sentinel-2 (optical) or Sentinel-1 (radar, through clouds) and measures the newly inundated surface-water area. "
             "Choose the stretch by two points, or draw the study area (rectangle or polygon); results are clipped to it. "
             "Outputs: an Arabic two-page PDF report and editable layout template, HTML report, CSV/Excel, GeoTIFF, GeoPackage and a .qgz. "
             "Cloud and shadow pixels are 'unobserved', never dry land. It measures water extent only, not depth or discharge.</p>")
@@ -130,28 +137,42 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
         A(QgsProcessingParameterVectorLayer(self.RIVER, self.tr("Other river line layer (leave empty to use the bundled Euphrates)"),
                                             [QgsProcessing.TypeVectorLine], optional=True), "خط نهر آخر (اتركه فارغاً لاستخدام نهر الفرات الجاهز)",
           "اختياري: إن كان لديك خط وسطي آخر للنهر اخترْه هنا، وإلا يُستخدم نهر الفرات المرفق.")
+        A(QgsProcessingParameterEnum(self.SENSOR, self.tr("Satellite"), SENSOR_LABELS, defaultValue=0), "القمر الصناعي",
+          "إذا كان أسبوع الغمر غائماً اختر الرادار. للرادار تُقارَن كل صورة بصور من المدار نفسه (فترة المقارنة أدناه، الافتراضي آب 2026).")
         for key, label, ar, hint, d in (
-                (self.B0, "Baseline period: start (only if the baseline is downloaded)", "بداية فترة المقارنة (عند التنزيل فقط)", "تُستخدم فقط إن اخترت تنزيل صور المقارنة.", _dt(2026, 8, 1)),
+                (self.B0, "Baseline period: start (if downloaded, or radar)", "بداية فترة المقارنة (عند التنزيل أو الرادار)", "تُستخدم إن اخترت تنزيل صور المقارنة، ومع الرادار دائماً.", _dt(2026, 8, 1)),
                 (self.B1, "Baseline period: end", "نهاية فترة المقارنة", "", _dt(2026, 8, 31)),
-                (self.E0, "Flood event: start (window of at most 31 days)", "بداية الفيضان (نافذة حتى 31 يوماً)", "تاريخ بدء الفترة التي تبحث فيها عن الفيضان. يجوز أن تكون قبل تاريخ المرجع.", _default_event()[0]),
-                (self.E1, "Flood event: end", "نهاية الفيضان", "لا تتجاوز الفترة 31 يوماً؛ يُختار أنظف تاريخ داخلها.", _default_event()[1])):
+                (self.E0, "Inundation period: start (window of at most 31 days)", "بداية الغمر (نافذة حتى 31 يوماً)", "تاريخ بدء الفترة التي تبحث فيها عن الغمر. يجوز أن تكون قبل تاريخ المرجع.", _default_event()[0]),
+                (self.E1, "Inundation period: end", "نهاية الغمر", "لا تتجاوز الفترة 31 يوماً؛ يُختار أنظف تاريخ داخلها.", _default_event()[1])):
             A(QgsProcessingParameterDateTime(key, self.tr(label), type=QgsProcessingParameterDateTime.Date, defaultValue=d), ar, hint,
               advanced=key in (self.B0, self.B1))
+        for key, label, ar, hint in (
+                (self.RELEASE, "Haditha dam release, m3/s (optional)", "إطلاق سد حديثة م³/ثا (اختياري)", "رقم تدخله أنت من الجهة المختصة. يُكتب في التقرير وسجل التصريف، ولا يُحسب منه شيء."),
+                (self.SYRIA, "Inflow from Syria, m3/s (optional)", "الوارد من سوريا م³/ثا (اختياري)", "حسب محطة القياس المعتمدة لديكم.")):
+            A(QgsProcessingParameterNumber(key, self.tr(label), QgsProcessingParameterNumber.Double, None, True, 0.0, 100000.0), ar, hint)
+        A(QgsProcessingParameterString(self.FLOWDATE, self.tr("Date of the discharge figures (optional)"), optional=True),
+          "تاريخ رقم التصريف (اختياري)", "مثال: 2026-12-12")
+        A(QgsProcessingParameterString(self.FLOWSRC, self.tr("Source of the discharge figures (optional)"), optional=True),
+          "مصدر رقم التصريف (اختياري)", "من أين جاء الرقم، مثلاً اسم الدائرة أو المحطة.")
         A(QgsProcessingParameterNumber(self.BUFFER, self.tr("Corridor width on each side of the river (m)"),
                                        QgsProcessingParameterNumber.Double, 1000.0, minValue=50.0, maxValue=20000.0), "عرض الشريط على كل جانب من النهر (م)",
-          "المنطقة التي تُحلَّل حول النهر. 1000 م مناسبة غالباً؛ وسّعها إذا امتد الفيضان بعيداً.")
+          "المنطقة التي تُحلَّل حول النهر. 1000 م مناسبة غالباً؛ وسّعها إذا امتد الغمر بعيداً.")
         A(QgsProcessingParameterBoolean(self.CONFIRM, self.tr("Ask me before a long run"), defaultValue=True), "اسألني قبل تشغيل مقطع طويل",
           "عند اختيار مقطع أطول من 40 كم تظهر رسالة بالطول والزمن المتوقع لتؤكد المتابعة.")
         A(QgsProcessingParameterBoolean(self.CLIP, self.tr("Clip the results to the drawn area (otherwise the whole river stretch is analysed)"), defaultValue=False),
           "قصّ النتائج على المنطقة المرسومة", "افتراضياً يُحلَّل مقطع النهر كاملاً بين موضعي القطع. فعّله لحساب الغمر داخل المستطيل/المضلع فقط.", advanced=True)
-        A(QgsProcessingParameterNumber(self.MAXEVENT, self.tr("Flood dates to compare (1 to 6)"), QgsProcessingParameterNumber.Integer, 3, minValue=1, maxValue=6),
-          "عدد تواريخ الفيضان للمقارنة (1 إلى 6)", "كلما زاد العدد زادت المقارنة بين التواريخ في التقرير لكن يطول التشغيل.")
-        A(QgsProcessingParameterEnum(self.BASESRC, self.tr("Baseline source"), BASELINE_LABELS, defaultValue=0), "مصدر المقارنة (قبل الفيضان)",
+        A(QgsProcessingParameterNumber(self.MAXEVENT, self.tr("Inundation dates to compare (1 to 6)"), QgsProcessingParameterNumber.Integer, 3, minValue=1, maxValue=6),
+          "عدد تواريخ الغمر للمقارنة (1 إلى 6)", "كلما زاد العدد زادت المقارنة بين التواريخ في التقرير لكن يطول التشغيل.")
+        A(QgsProcessingParameterEnum(self.BASESRC, self.tr("Baseline source"), BASELINE_LABELS, defaultValue=0), "مصدر المقارنة (قبل الغمر)",
           "الافتراضي: الخريطة المرجعية المخزّنة لمياه النهر في آب. لا حاجة لتنزيل صور إضافية.", advanced=True)
         A(QgsProcessingParameterVectorLayer(self.BASEPOLY, self.tr("Your own baseline water polygons (optional)"), [QgsProcessing.TypeVectorPolygon], optional=True),
           "مضلعات مياه مرجعية من عندك (اختياري)", "إن كانت لديك مضلعات للمياه الطبيعية للنهر تُستخدم مباشرة كمرجع، دون تنزيل أي صور.", advanced=True)
-        A(QgsProcessingParameterVectorLayer(self.VALID, self.tr("Reference flood polygons to measure accuracy (optional)"), [QgsProcessing.TypeVectorPolygon], optional=True),
+        A(QgsProcessingParameterVectorLayer(self.VALID, self.tr("Reference inundation polygons to measure accuracy (optional)"), [QgsProcessing.TypeVectorPolygon], optional=True),
           "طبقة مرجعية للتحقق من الدقة (اختياري)", "مضلعات الغمر المرسومة يدوياً أو من مصدر آخر. تُقارَن بنتيجة الأداة ويُحسب الاسترجاع والدقة في التقرير.", advanced=True)
+        A(QgsProcessingParameterMultipleLayers(self.ASSETS, self.tr("Own layers that matter: pumps, levees, roads, bridges (optional)"),
+                                               QgsProcessing.TypeVectorAnyGeometry, optional=True),
+          "طبقات المديرية: مضخات، سداد، طرق، جسور (اختياري)",
+          "الموقع المغمور القريب من منشأة في هذه الطبقات يصير أولوية عالية. تُنسخ إلى مجلد النتيجة على حاسوبك.")
         A(QgsProcessingParameterBoolean(self.MASKS, self.tr("Leave out high ground, steep slopes and built-up land"), defaultValue=True),
           "استبعاد الأرض المرتفعة والمنحدرات والعمران", "يزيل مياهاً كاذبة (أسطح، خزانات، أرض داكنة) بعيدة عن النهر.", advanced=True)
         A(QgsProcessingParameterNumber(self.MINVALID, self.tr("Minimum valid coverage for a date to be used (%)"), QgsProcessingParameterNumber.Double, 10.0, minValue=0.0, maxValue=100.0),
@@ -211,8 +232,10 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
         return v is not None and str(v).strip() not in ("", "None", "NULL")
 
     ERRORS_AR = [
-        ("No Sentinel-2 scenes found", "لا توجد صور Sentinel-2 في هذه الفترة. وسّع فترة الفيضان أو غيّرها."),
-        ("The flood period is", "فترة الفيضان أطول من 31 يوماً. اختر شهراً أو أقل."),
+        ("No Sentinel-1 scenes found", "لا توجد صور رادار في هذه الفترة. وسّع فترة الغمر."),
+        ("No baseline Sentinel-1 image", "لا توجد صورة رادار للمقارنة من المدار نفسه. اختر تاريخ مقارنة آخر."),
+        ("No Sentinel-2 scenes found", "لا توجد صور Sentinel-2 في هذه الفترة. وسّع فترة الغمر أو غيّرها."),
+        ("The inundation period is", "فترة الغمر أطول من 31 يوماً. اختر شهراً أو أقل."),
         ("is in the future", "التاريخ في المستقبل: لا توجد صور بعد. غيّر التاريخ."),
         ("do not touch the river corridor", "المستطيل لا يلامس النهر. ارسمه فوق النهر."),
         ("does not contain the river", "المستطيل لا يحوي النهر. ارسمه فوق نهر الفرات."),
@@ -298,21 +321,61 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
     def checkParameterValues(self, parameters, context):
         d = lambda k: self.parameterAsDateTime(parameters, k, context).date()
         if d(self.E0) > d(self.E1):
-            return False, self.tr("Event start date is after the event end date. | تاريخ بداية الفيضان بعد تاريخ نهايته.")
+            return False, self.tr("Event start date is after the event end date. | تاريخ بداية الغمر بعد تاريخ نهايته.")
         if (d(self.E1).toJulianDay() - d(self.E0).toJulianDay()) + 1 > MAX_EVENT_DAYS:
-            return False, self.tr("The flood period is longer than 31 days. Choose a window of one month at most. | فترة الفيضان أطول من 31 يوماً؛ اختر شهراً أو أقل.")
+            return False, self.tr("The inundation period is longer than 31 days. Choose a window of one month at most. | فترة الغمر أطول من 31 يوماً؛ اختر شهراً أو أقل.")
         # The stored August reference may be older or newer than the flood: only a downloaded baseline must not overlap it.
         if self.parameterAsEnum(parameters, self.BASESRC, context) == 2:
             if d(self.B0) > d(self.B1):
                 return False, self.tr("Baseline start date is after the baseline end date.")
             if d(self.B0) <= d(self.E1) and d(self.E0) <= d(self.B1):
-                return False, self.tr("The downloaded baseline period overlaps the flood period. | فترة المقارنة تتداخل مع فترة الفيضان.")
+                return False, self.tr("The downloaded baseline period overlaps the inundation period. | فترة المقارنة تتداخل مع فترة الغمر.")
+        if SENSORS[self.parameterAsEnum(parameters, self.SENSOR, context)] == "s1" and self.parameterAsEnum(parameters, self.BASESRC, context) != 2:
+            if d(self.B0) <= d(self.E1) and d(self.E0) <= d(self.B1):
+                return False, self.tr("Radar needs comparison images outside the flood period: choose another comparison. | الرادار يحتاج صور مقارنة خارج فترة الغمر: اختر تاريخ مقارنة.")
         mode = self.parameterAsEnum(parameters, self.MODE, context)
         if mode == 0 and not (self._point_set(parameters, self.START) and self._point_set(parameters, self.END)):
             return False, self.tr("Click the two points on the river (upstream and downstream). | انقر النقطتين على النهر (البداية والنهاية).")
         if mode == 1 and not self._study_area_wkt(parameters, context):
             return False, self.tr("Draw the study area (a rectangle) or choose a polygon layer. | ارسم منطقة الدراسة (مستطيلاً) أو اختر طبقة مضلع.")
         return super().checkParameterValues(parameters, context)
+
+    def _river_km(self, parameters, context, mode):
+        """Where the chosen stretch lies along the whole river, in km, only to name the result folder. None if unknown.
+
+        Runs in the tool's background thread, so it uses the context's transforms, not the project's. Every geometry is
+        kept in a name while it is read: walking the points of a temporary geometry crashes QGIS."""
+        try:
+            path = engine_root() / "data" / "euphrates_iraq_route.gpkg"
+            route = QgsVectorLayer(f"{path}|layername=river_route", "route", "ogr")
+            utm, ll = QgsCoordinateReferenceSystem("EPSG:32638"), QgsCoordinateReferenceSystem("EPSG:4326")
+            feature = next(route.getFeatures())
+            line = QgsGeometry(feature.geometry())
+            line.transform(QgsCoordinateTransform(route.crs(), utm, context.transformContext()))
+            to_utm = QgsCoordinateTransform(ll, utm, context.transformContext())
+            if mode == 0:
+                places = [QgsGeometry.fromPointXY(self.parameterAsPoint(parameters, k, context, ll)) for k in (self.START, self.END)]
+                for g in places:
+                    g.transform(to_utm)
+            else:
+                area = QgsGeometry.fromWkt(self._study_area_wkt(parameters, context))
+                area.transform(to_utm)
+                inside = line.intersection(area)
+                places = []
+                for part in inside.asGeometryCollection():
+                    points = part.asPolyline()
+                    places += [QgsGeometry.fromPointXY(q) for q in points]
+            km = [line.lineLocatePoint(g) / 1000.0 for g in places]
+            km = [k for k in km if k >= 0]
+            return (min(km), max(km)) if km else None
+        except Exception:                        # a name without kilometres is still a good name
+            return None
+
+    def _flow(self, parameters, context):
+        """The discharge figures as typed (None where empty); the engine drops them if no number was given."""
+        num = lambda k: self.parameterAsDouble(parameters, k, context) if self._point_set(parameters, k) else None
+        txt = lambda k: self.parameterAsString(parameters, k, context).strip() if self._point_set(parameters, k) else ""
+        return {"release_m3s": num(self.RELEASE), "syria_m3s": num(self.SYRIA), "date": txt(self.FLOWDATE), "source": txt(self.FLOWSRC)}
 
     # ------------------------------------------------------------ run
     def processAlgorithm(self, parameters, context, feedback):
@@ -325,10 +388,12 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
         out_dir = Path(self.parameterAsString(parameters, self.OUT, context) or default_output_dir())
         out_dir.mkdir(parents=True, exist_ok=True)
         pd_ = lambda k: self.parameterAsDateTime(parameters, k, context).date().toString("yyyy-MM-dd")
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         event = (pd_(self.E0), pd_(self.E1))
-        run_name = f"flood_{event[0].replace('-', '')}_{event[1].replace('-', '')}_{stamp}"
         mode = self.parameterAsEnum(parameters, self.MODE, context)
+        own_river = mode == 0 and self.parameterAsVectorLayer(parameters, self.RIVER, context) is not None
+        run_name = engine_module("storage").result_name(
+            out_dir, event, SENSORS[self.parameterAsEnum(parameters, self.SENSOR, context)],
+            None if own_river else self._river_km(parameters, context, mode))
         request = {
             "config": {
                 "baseline": [pd_(self.B0), pd_(self.B1)], "event": list(event),
@@ -336,6 +401,8 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
                 "min_valid_cover_pct": self.parameterAsDouble(parameters, self.MINVALID, context),
                 "baseline_source": BASELINE_SOURCES[self.parameterAsEnum(parameters, self.BASESRC, context)],
                 "allow_long": True,
+                "sensor": SENSORS[self.parameterAsEnum(parameters, self.SENSOR, context)],
+                "flow": self._flow(parameters, context),
                 "masks": {"use_terrain": self.parameterAsBool(parameters, self.MASKS, context),
                           "use_builtup": self.parameterAsBool(parameters, self.MASKS, context)},
                 "max_dates_baseline": self.parameterAsInt(parameters, self.MAXBASE, context) or None,
@@ -367,6 +434,13 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
                 self._export_layer(lyr, inp / f"{nm}.gpkg", nm, context)
                 request["config"][cfg_key] = str(inp / f"{nm}.gpkg")
                 request["config"]["baseline_polygon_layer" if key == self.BASEPOLY else "validation_layer"] = nm
+        mine = self.parameterAsLayerList(parameters, self.ASSETS, context)
+        if mine:
+            from . import own_layers
+            try:
+                request["config"]["assets"] = own_layers.export(mine, out_dir / run_name / "input", context)
+            except OSError as e:
+                raise QgsProcessingException(str(e))
         if mode == 0 and layer is None:
             ll = QgsCoordinateReferenceSystem("EPSG:4326")
             p0 = self.parameterAsPoint(parameters, self.START, context, ll)
@@ -386,7 +460,8 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
             p1 = self.parameterAsPoint(parameters, self.END, context, ll)
             request["river"] = {"path": str(inp / "river_input.gpkg"), "layer": "river_input", "network": True,
                                 "start": [p0.x(), p0.y()], "end": [p1.x(), p1.y()]}
-        req_file = out_dir / f"{run_name}_request.json"
+        (out_dir / "_tmp").mkdir(exist_ok=True)
+        req_file = out_dir / "_tmp" / f"{run_name}_request.json"
         req_file.write_text(json.dumps(request, indent=2), encoding="utf-8")
 
         try:
@@ -468,12 +543,12 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
         for f in final.get("flags", []):
             feedback.pushWarning(f)
         run_dir = Path(final["run_dir"])
-        self._run_dir, self._group = run_dir, f"Flood change {event[0]} to {event[1]}"
+        self._run_dir, self._group = run_dir, f"Inundation change {event[0]} to {event[1]}"
         self._save_proj = self.parameterAsBool(parameters, self.SAVEPROJ, context)
         self._make_pdf = self.parameterAsBool(parameters, self.MAKEPDF, context)
         self._open_pdf = self.parameterAsBool(parameters, self.OPENPDF, context)
         for d in (final.get("extras") or {}).get("by_date", []):
-            feedback.pushInfo(f"{d['date']}: new flooding {d['new_km2']:.3f} km2, flood water {d['event_water_km2']:.3f} km2, observed {d['observed_pct']:.0f}%")
+            feedback.pushInfo(f"{d['date']}: new inundation {d['new_km2']:.3f} km2, inundation water {d['event_water_km2']:.3f} km2, observed {d['observed_pct']:.0f}%")
         acc = (final.get("extras") or {}).get("accuracy")
         if acc:
             feedback.pushInfo(f"Estimated range (+/- half a pixel on the boundary): {acc['low_km2']:.3f} to {acc['high_km2']:.3f} km2.")

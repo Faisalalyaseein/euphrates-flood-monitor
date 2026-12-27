@@ -15,7 +15,7 @@ dest = Path(sys.argv[1]) if len(sys.argv) > 1 else root.parent / "_github" / "eu
 
 DIRS = ["engine", "qgis_plugin", "tests", "styles", "docs/release"]
 FILES = ["README.md", "LICENSE", "NOTICE.md", "plugins.xml", "pytest.ini",
-         "data/euphrates_osm.gpkg", "data/euphrates_iraq_route.gpkg",
+         "data/euphrates_osm.gpkg", "data/euphrates_iraq_route.gpkg", "data/priority_rules.json",
          "scripts/run_qgis_python.ps1", "scripts/build_plugin_zip.py", "scripts/build_reference.py", "scripts/make_public_repo.py"]
 SKIP = {"__pycache__", ".pytest_cache"}
 
@@ -40,6 +40,8 @@ for d in DIRS:
         for f in files:
             if f.endswith(".pyc"):
                 continue
+            if Path(dp) == root / "engine" / "web" / "brand" and f.startswith("logo-"):
+                continue                       # partners' logos are not published
             src = Path(dp) / f
             tgt = dest / src.relative_to(root)
             tgt.parent.mkdir(parents=True, exist_ok=True)

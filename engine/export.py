@@ -69,6 +69,10 @@ LIMITATIONS = [
     "The August baseline can come from a stored reference built once; it does not change between runs. Rebuild it when the river bed or the season changes.",
 ]
 
+RADAR_LIMIT = ("Radar water: smooth bare ground, tarmac and radar shadow can look like water, wind roughens water so it can be missed, and water under palms "
+               "or reeds is often not seen. The threshold was tuned below Haditha dam against Sentinel-2 one day apart (intersection over union 0.78), "
+               "which is agreement with another classification, not a field validation.")
+
 
 # ---------------------------------------------------------------- styles (QML)
 
@@ -195,6 +199,12 @@ def _write_rasters(arr, rgb, ggrid, folder: Path) -> dict:
     for key, name in (("baseline_obs", "baseline_valid_obs_count.tif"), ("event_obs", "event_valid_obs_count.tif")):
         f[name] = str(s2.write_geotiff(folder / name, arr[key], ggrid, nodata=0, overviews="NEAREST",
                                        descriptions=["number of valid acquisition dates per pixel"]))
+    if "wet_count" in arr:
+        f["event_wet_count.tif"] = str(s2.write_geotiff(folder / "event_wet_count.tif", arr["wet_count"], ggrid, nodata=255,
+                                                        overviews="NEAREST", descriptions=["event dates on which the pixel was water"]))
+    if "landcover" in arr and arr["landcover"].any():
+        f["landcover.tif"] = str(s2.write_geotiff(folder / "landcover.tif", arr["landcover"], ggrid, nodata=0, overviews="NEAREST",
+                                                  descriptions=["ESA WorldCover class"]))
     for k, a in rgb.items():
         f[f"truecolor_{k}.tif"] = str(s2.write_geotiff(folder / f"truecolor_{k}.tif", a, ggrid, nodata=0,
                                                        overviews="AVERAGE", descriptions=["R", "G", "B"]))
@@ -356,18 +366,29 @@ def _write_html(path: Path, cfg, tab, obs, checks, msgs, prov, png_b64, files, s
     warn += [m for m in msgs if m]
     if not checks.get("all_ok", True):
         warn.append("A conservation check failed. See the Checks sheet.")
+    if cfg.sensor == "s1":
+        images_html = (f'<li>Imagery: Sentinel-1 radiometrically terrain-corrected backscatter (collection sentinel-1-rtc, VV) from the Microsoft '
+                       f'Planetary Computer on a {cfg.s2.res_m:g} m grid (EPSG:32638). A {cfg.s1.speckle_px} x {cfg.s1.speckle_px} median filter reduces speckle. Radar passes through clouds.</li>\n'
+                       f'<li>Water: backscatter below {cfg.s1.threshold_db:g} dB. Every flood image is compared with baseline images of the same relative orbit; '
+                       f'a pixel changes class only if the backscatter also changed by at least {cfg.s1.drop_db:g} dB. Water in the stored optical reference that radar does not see in the baseline counts as water in both periods.</li>')
+        limits = [RADAR_LIMIT] + [x for x in LIMITATIONS if not x.startswith(("Water is detected with fixed spectral", "20 m SWIR", "Cloud, shadow and cirrus", "The August baseline"))]
+    else:
+        limits = LIMITATIONS
+        images_html = f"""<li>Imagery: Sentinel-2 L2A from the Microsoft Planetary Computer, bands B02, B03, B04, B08, B11, B12 and SCL, read for the corridor window only and aligned to a {cfg.s2.res_m:g} m grid (EPSG:32638). 20 m SWIR bands are resampled and gain no real detail.</li>
+<li>Masking: SCL no-data, saturated, cloud shadow, cloud (medium or high probability) and thin cirrus are excluded{' and grown by ' + str(cfg.cloud.dilate_px) + ' pixels' if cfg.cloud.improved else ''}. Excluded pixels are "unobserved", never dry land.</li>
+<li>Water: {_water_text(cfg.water)} Baseline water = water on at least {cfg.water.baseline_freq_min:.0%} of the valid baseline dates (up to {cfg.max_dates_baseline or 'all'} best dates). Pixels with too few valid dates are unobserved. Pixels at the reflectance floor in both green and NIR (very dark, clear deep water) are treated as water candidates and counted as near-threshold; this is a judgement, not a validated rule.</li>"""
     doc = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Euphrates flood change report</title>
+<title>Euphrates inundation change report</title>
 <style>body{{font-family:Segoe UI,Arial,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#222;line-height:1.45}}
 h1{{font-size:1.5rem}}h2{{font-size:1.15rem;margin-top:1.6em;border-bottom:1px solid #ddd}}table{{border-collapse:collapse;font-size:.8rem;width:100%}}
 td,th{{border:1px solid #ddd;padding:3px 6px;text-align:right}}th{{background:#f3f3f3}}td:first-child,td:nth-last-child(1),td:nth-last-child(2),td:nth-last-child(3){{text-align:left}}
 .k{{display:flex;gap:12px;flex-wrap:wrap}}.k div{{background:#f6f6f6;border-radius:8px;padding:8px 14px}}.k b{{font-size:1.3rem;display:block}}
 .warn{{background:#fff4e0;border-left:4px solid #e69100;padding:6px 12px;margin:6px 0}}.q-poor td,.q-insufficient td,.q-no_data td{{background:#fff0f0}}
 .q-fair td{{background:#fffbe6}}img{{max-width:100%}}code{{background:#f3f3f3;padding:0 3px}}</style></head><body>
-<h1>Euphrates flood change: Haditha to Ramadi</h1>
+<h1>Euphrates inundation change: Haditha to Ramadi</h1>
 <p>Baseline <b>{cfg.baseline[0]} to {cfg.baseline[1]}</b>. Flood event <b>{cfg.event[0]} to {cfg.event[1]}</b>.
 Sections analysed: {len(sec)} ({sec.segment_id.iloc[0]} to {sec.segment_id.iloc[-1]}). Corridor buffer {cfg.buffer_m:.0f} m each side.
-Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC by Euphrates Flood Monitor engine {__version__}. Measures surface-water extent only.</p>
+Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC by Euphrates Inundation Monitor engine {__version__}. Measures surface-water extent only.</p>
 <div class="k"><div><b>{c['newly_inundated_area_km2']:.2f} km2</b>newly inundated (best-observed)<br>{c['newly_inundated_area_dunam']:,.0f} dunam</div>
 <div><b>{c['newly_inundated_confident_area_km2']:.2f} km2</b>of which not near the threshold (more certain)</div>
 <div><b>{c['newly_inundated_area_km2_filled']:.2f} km2</b>newly inundated, best date with cloud gaps filled from other dates ({c['valid_coverage_pct_filled']:.1f}% covered)</div>
@@ -380,15 +401,13 @@ Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC by Euphrates Flood Mon
 <p>Areas in km2 unless stated; 1 dunam = 2,500 m2. Blank or NaN means the section could not be analysed.</p>
 <h2>Method</h2><ul>
 <li>River route: {html.escape(Path(cfg.route_path).name)}, cut into {cfg.section_km:g} km sections along the river. Section polygons do not overlap, so each flooded pixel is counted once.</li>
-<li>Imagery: Sentinel-2 L2A from the Microsoft Planetary Computer, bands B02, B03, B04, B08, B11, B12 and SCL, read for the corridor window only and aligned to a {cfg.s2.res_m:g} m grid (EPSG:32638). 20 m SWIR bands are resampled and gain no real detail.</li>
-<li>Masking: SCL no-data, saturated, cloud shadow, cloud (medium or high probability) and thin cirrus are excluded{' and grown by ' + str(cfg.cloud.dilate_px) + ' pixels' if cfg.cloud.improved else ''}. Excluded pixels are "unobserved", never dry land.</li>
-<li>Water: {_water_text(cfg.water)} Baseline water = water on at least {cfg.water.baseline_freq_min:.0%} of the valid baseline dates (up to {cfg.max_dates_baseline or 'all'} best dates). Pixels with too few valid dates are unobserved. Pixels at the reflectance floor in both green and NIR (very dark, clear deep water) are treated as water candidates and counted as near-threshold; this is a judgement, not a validated rule.</li>
+{images_html}
 <li>Event extent: <b>best-observed</b> = the single date with the most valid coverage of each section. <b>Maximum observed</b> = water on any valid event date, a composite across dates, not one instant and not necessarily the flood peak.</li>
 <li>Left out of the analysis: ground more than {cfg.masks.max_height_above_river_m:g} m above the river surface, ground steeper than {cfg.masks.max_slope_deg:g} degrees (Copernicus 30 m DEM) and built-up land (ESA WorldCover). {c.get('excluded_pct', 0):.1f}% of the corridor was left out. Water patches under {cfg.clean.min_water_px} pixels, and new-inundation patches that are tiny, thin, or not connected to the river and more than {cfg.clean.connect_m:g} m from its water, are removed.</li>
 <li>Baseline source: {'a stored reference (dry-season water mask built once)' if any(isinstance(v, dict) and v.get('baseline', {}).get('source') == 'stored reference' for v in prov.values()) else 'images downloaded for this run'}. Flood images: the cleanest dates in the flood window are chosen from the scene classification, then only those are downloaded.</li>
 <li>New inundation = non-water in the baseline and water in the event, both validly observed. Recession = the reverse. A date needs at least {cfg.min_valid_cover_pct:g}% valid coverage of a section to be used.</li></ul>
 <h2>Quality checks</h2><ul>{''.join(f"<li>{'PASS' if v.get('ok') else 'FAIL'}: {html.escape(k)}</li>" for k, v in checks.items() if isinstance(v, dict) and 'ok' in v)}</ul>
-<h2>Limitations</h2><ul>{''.join(f'<li>{html.escape(x)}</li>' for x in LIMITATIONS)}</ul>
+<h2>Limitations</h2><ul>{''.join(f'<li>{html.escape(x)}</li>' for x in limits)}</ul>
 <h2>Provenance</h2><p>Scene ids and dates per section and period are in <code>metadata.json</code> and <code>tables/observations.csv</code>.
 Settings used: <code>config.json</code> in the run folder; re-run it unchanged to repeat the analysis.</p>
 </body></html>"""
@@ -434,7 +453,8 @@ def write_all(cfg, run_dir: Path, route, sel, polys, corridor, tab, obs, arr, rg
         sa = _merge(vec.get("study_area", []), crs)
         aoi_geom = compat.union_all(sa.geometry) if not sa.empty else None
         try:
-            files.update(report_ar.write_report(cfg, run_dir, tab, extras, prov, msgs, arr, rgb, ggrid, aoi_geom, route, seconds))
+            missed = [polys.geometry[s] for s in tab.loc[(tab.segment_id != "CORRIDOR") & (tab.status != "ok"), "segment_id"]]
+            files.update(report_ar.write_report(cfg, run_dir, tab, extras, prov, msgs, arr, rgb, ggrid, aoi_geom, route, seconds, missed))
         except Exception as e:  # the Arabic summary must never cost the analysis
             msgs.append(f"The Arabic summary report could not be written: {e}")
     meta = {"generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "runtime_seconds": seconds,

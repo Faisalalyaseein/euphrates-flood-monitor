@@ -1,45 +1,51 @@
-# Euphrates Flood Monitor
+# Euphrates Inundation Monitor
 
-A QGIS plugin that measures **newly flooded surface-water area** along the Euphrates from free Sentinel-2 images.
+A QGIS plugin that measures **newly inundated surface-water area** along the Euphrates from free Sentinel-2 (optical) or Sentinel-1 (radar) images.
 You pick a stretch of the river (two points on it, or a rectangle drawn over it) and a flood date range (up to 31 days).
-The plugin finds the clearest images in that range, compares them with the dry-season (August) water of the river, and gives you:
+The plugin compares them with the stored dry-season (August) water of the river, or with a date you choose, and gives you:
 
-- an **Arabic two-page PDF report** (map, area in km² and dunam, comparison between dates, accuracy indicators) and an editable report layout,
+- an **Arabic PDF report** (map, area in km² and dunam, comparison between dates, priority places) and an editable report layout,
+- an offline **dashboard** (zoomable map, area inside a rectangle you draw), a one-page **brief for the manager** and a **KML** of the places for field teams,
+- **A3 / A4 maps**, including a strip map for long stretches,
 - tables (Excel, CSV), maps (GeoTIFF, GeoPackage) and a ready QGIS project.
 
 It measures **water extent only** (not depth or flow). The numbers are an estimate from satellite images and are **not field-verified**.
 
-أداة (إضافة) QGIS تحسب **المساحة المغمورة حديثاً** على نهر الفرات بصور القمر الصناعي Sentinel-2 المجانية، وتعطيك تقريراً عربياً من صفحتين (PDF) وجداول وخرائط. الشرح بالعربي في آخر هذا الملف.
+أداة (إضافة) QGIS تحسب **المساحة المغمورة حديثاً** على نهر الفرات بصور Sentinel-2 البصرية أو رادار Sentinel-1 المجانية، وتعطيك تقريراً عربياً (PDF) وداشبورد وخرائط وجداول. الشرح بالعربي في آخر هذا الملف.
 
 ## Install (2 minutes, once)
 
 **Everything is inside one plugin zip** (the analysis engine, the river line, the stored August water of the whole Iraqi river). There is nothing else to download or run.
 
-1. Download **`euphrates_flood_monitor-1.1.0.zip`** from the **[Releases](../../releases/latest)** page. Do not unzip it.
+1. Download **`euphrates_flood_monitor-5.4.0.zip`** from the **[Releases](../../releases/latest)** page. Do not unzip it.
 2. In QGIS: *Plugins > Manage and Install Plugins > **Install from ZIP***, choose the file, press **Install Plugin**.
-3. The tool is now in the **Plugins > Euphrates Flood Monitor** menu (and in the Processing Toolbox under *Flood monitoring*).
+3. The tool is now in the **Plugins > Euphrates Inundation Monitor** menu (and in the Processing Toolbox under *Inundation monitoring*).
 
 *Or, to get updates automatically:* *Plugins > Manage and Install Plugins > Settings > Add...* and enter
-`https://raw.githubusercontent.com/Faisalalyaseein/euphrates-flood-monitor/main/plugins.xml`, then find **Euphrates Flood Monitor** in the *All* tab.
+`https://raw.githubusercontent.com/Faisalalyaseein/euphrates-flood-monitor/main/plugins.xml`, then find **Euphrates Inundation Monitor** in the *All* tab.
 
 **You need:** QGIS 3.34 or newer (tested on 3.44 for Windows, the standard installer) and internet access while running (no account or key).
 The plugin uses the Python packages that come with QGIS (numpy, scipy, pandas, geopandas, shapely, matplotlib, openpyxl). If your QGIS lacks any,
-*Plugins > Euphrates Flood Monitor > Check requirements* tells you which and how to add them.
+*Plugins > Euphrates Inundation Monitor > Check requirements* tells you which and how to add them.
 
 ## Use (every time)
 
-1. *Plugins > Euphrates Flood Monitor > **Start a new flood project***: the Euphrates line, a satellite basemap and bookmarks of the main towns, in the right coordinate system (UTM 38N).
-   (In an existing project use *Add the Euphrates river to the map*. The tool works without the river layer; it only helps you click.)
-2. *Plugins > Euphrates Flood Monitor > **Flood change analysis***.
-3. Choose how to select the area:
-   - **two points**: click the upstream and the downstream point near the river (they move onto the river line by themselves), or
-   - **a rectangle** drawn over the river: the place where the river enters it is the start, the place where it leaves is the end.
-4. Set the flood start and end dates (at most 31 days) and press **Run**. The Arabic PDF report opens when it finishes.
+1. Press the tool's icon in the toolbar (or *Plugins > Euphrates Inundation Monitor*): a panel opens on the side.
+2. **Area:** two points near the river (they move onto the river line by themselves), or a rectangle drawn over it.
+3. **Inundation week** (at most 31 days) and the images: Sentinel-2 (optical, blocked by clouds) or Sentinel-1 (radar, sees through clouds).
+4. Press **Run**. The result tab shows the area and opens the report, the review table, the dashboard, the maps and the brief. Other choices are under **More**.
 
-A stretch of any length is allowed. A stretch longer than 40 km is analysed in parts of 40 km and merged into one report; the tool shows the length and the expected time and asks before it starts.
-Field names are in English with an Arabic line under each, and there is an Arabic hint on each field. The first run downloads the images for your stretch (kept for next time).
+A stretch longer than 40 km is analysed in parts and merged into one report. The first run downloads the images (kept for next time; the panel shows the size of this cache and can empty it).
+
+**Read the results with care**
+
+- The numbers are estimates from satellite images and are **not field-verified**.
+- **Radar** can read smooth ground (bare soil, sand, asphalt) as water, and may miss water under palms or reeds. Where a clear optical picture exists the tool shows how much of the radar result it also sees.
+- Use **Review the result** to remove wrong patches or draw missing ones before you send a report.
 
 ## Guide and sample (Arabic)
+
+The guide, the diagram and the sample report were written for version 1.1.0 and do not yet describe the panel, radar, review, priority, dashboard or maps.
 
 - [`docs/release/User_Guide_AR_v5.docx`](docs/release/User_Guide_AR_v5.docx): the user guide (install, the steps, reading the results, accuracy, problems and fixes).
 - [`docs/release/Diagram_Inputs_Processing_Outputs_AR.pdf`](docs/release/Diagram_Inputs_Processing_Outputs_AR.pdf): one page showing the inputs, the processing and the outputs.
@@ -47,12 +53,12 @@ Field names are in English with an Arabic line under each, and there is an Arabi
 
 ## How it works
 
-Inputs (area, dates) → find and read the clearest Sentinel-2 images, mask clouds → classify water, remove false water (high ground, built-up land, patches not connected to the river and more than 100 m from its water) →
-compare with the stored August water → areas per date, accuracy indicators → report, tables, maps, project.
+Inputs (area, dates) → find and read the Sentinel-2 or Sentinel-1 images, mask clouds → classify water, remove false water (high ground, built-up land, patches not connected to the river and more than 100 m from its water) →
+compare with the stored August water or a chosen date → areas per date, priority places → review → report, dashboard, maps, tables, project.
 
 ## Data and credits
 
-- Satellite images: Copernicus Sentinel-2 (ESA), served by the Microsoft Planetary Computer.
+- Satellite images: Copernicus Sentinel-2 and Sentinel-1 (ESA), served by the Microsoft Planetary Computer.
 - River line: © OpenStreetMap contributors, [ODbL](https://opendatacommons.org/licenses/odbl/). Heights: Copernicus DEM. Land cover: ESA WorldCover.
 - See [NOTICE.md](NOTICE.md).
 
@@ -75,15 +81,16 @@ The engine talks to the Planetary Computer with the Python standard library only
 
 ## بالعربي
 
-**ماذا تفعل؟** تقارن صور فترة الفيضان (حتى 31 يوماً) بمياه النهر الطبيعية في آب (مرجع مخزّن)، وتحسب المساحة المغمورة حديثاً بالكيلومتر المربع والدونم.
-تختار المنطقة بنقطتين على النهر أو بمستطيل فوقه. أي طول مسموح (المقطع الطويل يُحلَّل على أجزاء ويُدمج). تحصل على تقرير PDF عربي من صفحتين وجداول وخرائط ومشروع QGIS.
+**ماذا تفعل؟** تحسب المساحة المغمورة حديثاً على نهر الفرات (بالكيلومتر المربع والدونم) خلال أسبوع أو فترة تختارها (حتى 31 يوماً)، مقارنة بمياه آب المخزّنة أو بتاريخ تختاره.
+صور بصرية (Sentinel-2) أو رادار (Sentinel-1) للأيام الغائمة. تحصل على تقرير عربي PDF، وداشبورد، وموقف للمدير بصفحة واحدة، وملف KML للفرق الميدانية، وخرائط A3 وA4.
 
-**التثبيت (دقيقتان، مرة واحدة):** كل شي داخل ملف واحد، لا تحتاج تنزيل شي ثاني.
-1. من صفحة **Releases** نزّل `euphrates_flood_monitor-1.1.0.zip` (لا تفكّه).
+**التثبيت (دقيقتان، مرة واحدة):** كل شي داخل ملف واحد.
+1. من صفحة **Releases** نزّل `euphrates_flood_monitor-5.4.0.zip` (لا تفكّه).
 2. من QGIS: Plugins ثم Manage and Install Plugins ثم **Install from ZIP**، اختر الملف ثم Install Plugin.
-3. تجد الأداة بقائمة Plugins ثم Euphrates Flood Monitor.
+3. أعد تشغيل QGIS إذا كانت نسخة قديمة مثبّتة.
 
-**الاستخدام:** من القائمة اختر «ابدأ مشروعاً جديداً» (النهر وخريطة الأقمار والمدن جاهزة)، ثم «تحليل الغمر»، واختر النقطتين أو ارسم مستطيلاً فوق النهر، وحدّد تاريخ الفيضان ثم Run.
-إذا طلعت رسالة بنواقص (مكتبات بايثون) فاستخدم «فحص المتطلبات» من نفس القائمة.
+**الاستخدام:** افتح لوحة الأداة، اختر نقطتين على النهر أو مستطيلاً فوقه، حدّد أسبوع الغمر ونوع الصور، ثم «شغّل التحليل».
+راجع النتيجة واحذف البقع الخاطئة قبل إرسال أي تقرير.
 
-**تنبيه:** النتائج تقدير من صور القمر الصناعي ولم يُتحقق منها ميدانياً. الأداة تقيس مساحة المياه السطحية فقط، لا العمق ولا التصريف.
+**تنبيه:** النتائج تقدير من صور القمر الصناعي ولم يُتحقق منها ميدانياً. الرادار قد يقرأ الأرض الملساء ماءً. الأداة تقيس مساحة المياه السطحية فقط، لا العمق ولا التصريف.
+الدليل المرفق كُتب للإصدار 1.1.0 ولا يشرح الإضافات الجديدة.
