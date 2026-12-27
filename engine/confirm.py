@@ -19,6 +19,7 @@ from osgeo import gdal
 
 from . import pipeline as P, s2, water as W
 from .lang import T
+from . import monitor
 
 AFTER_DAYS = 14          # later pictures say more about what stayed than about what the radar saw
 DATES = 2                # the earliest clear dates of each section
@@ -101,6 +102,7 @@ def run(run_dir, progress: Optional[Callable] = None, catalog=None, today: Optio
     cache = Path(cfg.cache_dir)
     used, total_new, failed = set(), 0, []
     todo = list(zip(polys.segment_id, polys.geometry))
+    monitor.stage("confirm")
     for i, (sid, poly) in enumerate(todo):
         grid = s2.Grid.from_geom(poly, rcfg.crs, cfg.s2.res_m)
         c0, r0, w, h, gc, gr = _window(band, gt, grid)

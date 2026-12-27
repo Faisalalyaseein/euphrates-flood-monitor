@@ -488,7 +488,7 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
         threading.Thread(target=pump, args=(proc.stdout, q_out), daemon=True).start()
         threading.Thread(target=pump, args=(proc.stderr, q_err), daemon=True).start()
 
-        seen, final, error = set(), None, None
+        seen, final, error, done = set(), None, None, 0.0
         while True:
             if feedback.isCanceled():
                 proc.terminate()
@@ -508,8 +508,15 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
                 msg = json.loads(line)
             except ValueError:
                 continue
-            if msg.get("type") == "progress":
-                feedback.setProgress(int(max(0.0, min(float(msg.get("fraction", 0)), 1.0)) * 100))
+            if msg.get("type") == "state":                  # stage, section and image counts, for the panel
+                send = getattr(feedback, "state", None)
+                if send:
+                    send(msg)
+                elif msg.get("kind") == "image":
+                    feedback.pushInfo(f"image {msg['i']}/{msg['n']} ({msg['day']}): {msg['source']}")
+            elif msg.get("type") == "progress":
+                done = max(done, min(float(msg.get("fraction", 0)), 1.0))     # never steps back
+                feedback.setProgress(int(done * 100))
                 text = msg.get("message", "")
                 feedback.setProgressText(text)
                 if text.startswith("WARNING:"):

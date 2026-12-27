@@ -20,6 +20,7 @@ import pandas as pd
 
 from . import ancillary as A
 from . import compat
+from . import monitor
 from . import paths as PATHS
 from . import reference as REF
 from . import river as R
@@ -344,6 +345,7 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
         if cancel and cancel():
             return AnalysisResult("cancelled", run_dir, messages=["Cancelled by the user. No outputs were written."])
         sid = seg.segment_id
+        monitor.section(sid, len(seg_list))
         say(f"{sid}: starting ({i + 1} of {len(seg_list)})", i / max(len(seg_list), 1))
         segd = seg._asdict()
         poly = polys.geometry[sid]
@@ -359,7 +361,7 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
         sec_ref = ref
         if ref is not None and not isinstance(ref, REF.PolygonBaseline):   # the stored reference must really cover this section (custom rivers may lie outside it)
             _, rv_ = ref.window(grid)
-            if (rv_ & rmask).sum() < 0.5 * max(int(rmask.sum()), 1):
+            if not REF.covers(rv_, s2.polygon_mask(route.buffer(REF.NEAR_RIVER_M), grid) & rmask):
                 sec_ref = None
                 msgs.append(f"{sid}: the stored water map does not cover this section." if radar else
                             f"{sid}: the stored baseline does not cover this section; its baseline images were downloaded.")
@@ -625,6 +627,7 @@ def run_analysis(cfg: AnalysisConfig, progress: Optional[Callable[[str, float], 
     prov["_timings_seconds"] = {k: round(v, 1) for k, v in timing.items()}
 
     # ---- exports
+    monitor.stage("report")
     say("Writing outputs", 0.97)
     from . import export
     extras = _extras(cfg, arr, ggrid, tab, date_acc, totals_px, aoi, crs, pxa, sel, prov)

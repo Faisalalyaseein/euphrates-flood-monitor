@@ -55,7 +55,7 @@ def main(argv) -> int:
 
     req = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
     child = bool(os.environ.get("EFM_CHILD"))
-    analysis = not any(req.get(k) for k in ("review", "priority", "check", "preview", "english"))
+    analysis = not any(req.get(k) for k in ("review", "priority", "check", "preview", "english", "export", "receive"))
     if analysis and not child and os.environ.get("EFM_GUARD") != "0":
         # the work runs in a child, which is started again if a download hangs
         env = dict(os.environ)
@@ -65,7 +65,21 @@ def main(argv) -> int:
     if child:
         guard.watch_parent(int(os.environ["EFM_PARENT"]))
         guard.start_watch(_emit)
-    from . import pipeline as P, river as R, s2
+    from . import monitor, pipeline as P, river as R, s2
+
+    if req.get("export") or req.get("receive"):        # a result sent to, or received from, another computer
+        from . import exchange, paths
+        try:
+            if req.get("export"):
+                e = req["export"]
+                _emit(type="result", status="exported", **exchange.export(e["run_dir"], e["target"], paths.cache_dir(), bool(e.get("images"))))
+            else:
+                r = req["receive"]
+                _emit(type="result", status="received", **exchange.receive(r["package"], r["results_dir"], paths.cache_dir()))
+        except Exception as e:
+            _emit(type="error", message=str(e))
+            return 2
+        return 0
 
     if req.get("review"):                              # review of a finished run: no search, no download
         from . import review
@@ -93,6 +107,7 @@ def main(argv) -> int:
         return 0
     if req.get("confirm"):                             # compare a radar result with later optical pictures
         from . import confirm, priority
+        monitor.connect(lambda event: _emit(type="state", **event))
         try:
             confirm.run(req["confirm"], progress=lambda m, f: _emit(type="progress", message=m, fraction=f))
             _emit(**priority.run({"priority": req["confirm"]}))
@@ -170,6 +185,7 @@ def main(argv) -> int:
             f"Sections {cfg.first_section or ids[0]} to {cfg.last_section or ids[-1]} of {len(ids)}. "
             f"Baseline {cfg.baseline[0]} to {cfg.baseline[1]}, event {cfg.event[0]} to {cfg.event[1]}."))
         prog = lambda m, f: _emit(type="progress", message=m, fraction=f)
+        monitor.connect(lambda event: _emit(type="state", **event))
         if req.get("long", True):
             from . import long_run
             res = long_run.run_long(cfg, progress=prog)       # a short stretch is a normal run; a long one is run in parts
@@ -193,6 +209,10 @@ def main(argv) -> int:
                 priority.run({"priority": str(res.run_dir)})
             except Exception as e:
                 res.messages.append(f"The optical comparison could not be made now: {e}")
+        try:                                       # the images this run was made from, for an export that takes them along
+            (Path(res.run_dir) / "cache_files.txt").write_text("\n".join(monitor.cache_files()), encoding="utf-8")
+        except OSError:
+            pass
         from . import dashboard
         try:
             res.files["dashboard"] = str(dashboard.build(res.run_dir))

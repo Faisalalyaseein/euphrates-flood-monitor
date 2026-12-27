@@ -30,6 +30,7 @@ from scipy import ndimage
 from shapely.geometry import mapping, shape
 
 from . import compat, guard, s2, water as W
+from . import monitor
 
 COLLECTION = "sentinel-1-rtc"
 NODATA = -32768.0
@@ -112,7 +113,9 @@ def dates_table(scenes: list[Scene], region, crs: str) -> list[dict]:
 def read_vv(scene: Scene, grid: s2.Grid, cache_dir: Path, cfg: S1Config, s2cfg: s2.S2Config, cancel=None) -> np.ndarray:
     """Linear backscatter of one scene on `grid` (float32, NaN where there is no data). Cached on disk."""
     cache = Path(cache_dir) / "s1" / grid.key() / f"{scene.id}_{cfg.band}.tif"
-    if not cache.exists():
+    if cache.exists():
+        monitor.used(cache)
+    else:
         if cfg.band not in scene.item.assets:
             raise s2.ImageryError(f"Scene {scene.id} has no {cfg.band} band.")
         s2._gdal_opts(s2cfg)
@@ -132,6 +135,7 @@ def read_vv(scene: Scene, grid: s2.Grid, cache_dir: Path, cfg: S1Config, s2cfg: 
                     out = gdal.Warp(str(tmp), "/vsicurl/" + href, options=opts)
                     out = None
                 os.replace(tmp, cache)
+                monitor.downloaded(cache)
                 break
             except Exception as e:
                 err = e
@@ -162,12 +166,14 @@ def to_db(linear: np.ndarray, speckle_px: int) -> np.ndarray:
 
 def make_passes(scenes: list[Scene], grid, cache_dir, cfg: S1Config, s2cfg, cancel=None, messages: Optional[list] = None) -> list[Pass]:
     """Mosaic the frames of each overpass (date and orbit) and filter. Empty passes are dropped."""
-    out = []
+    out, done = [], 0
     for d, o in sorted({(s.obs_date, s.orbit) for s in scenes}):
         a, ids, direction = None, [], ""
         for sc in [s for s in scenes if s.obs_date == d and s.orbit == o]:
+            done += 1
             try:
-                b = read_vv(sc, grid, cache_dir, cfg, s2cfg, cancel)
+                with monitor.image(done, len(scenes), d, "s1"):
+                    b = read_vv(sc, grid, cache_dir, cfg, s2cfg, cancel)
             except s2.ImageryError as e:
                 if messages is not None:
                     messages.append(str(e))

@@ -20,6 +20,7 @@ from osgeo import gdal
 
 from . import pipeline as P
 from . import river as R
+from . import monitor
 from . import s2
 
 gdal.UseExceptions()
@@ -129,6 +130,7 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
     parts_dir.mkdir(parents=True, exist_ok=True)
     cfg.save(run_dir / "config.json")
     catalog = s2.open_catalog(cfg.s2.http_timeout_s)
+    monitor.total_sections(len(ids))
     say(f"Long stretch: {length:.0f} km, {len(ids)} sections, run in {len(chunks)} parts of up to {chunk_sections * cfg.section_km:g} km.", 0.0)
     tabs, extras, obs, msgs, done_dirs, failed = [], [], [], [], [], []
     lost = []                                       # sections of the parts that could not be analysed: listed, never dropped
@@ -171,6 +173,7 @@ def run_long(cfg: P.AnalysisConfig, progress: Optional[Callable[[str, float], No
     if not tabs:
         return P.AnalysisResult("no_imagery", run_dir, messages=msgs + ["No part could be analysed. Try different dates."])
 
+    monitor.stage("report")
     say("Merging the parts", 0.96)
     tab = merge_tables(tabs + lost)
     ex = merge_extras(extras, len(done_dirs))

@@ -105,6 +105,27 @@ def keep(post_processor):
     return post_processor
 
 
+def add_to_project(run_dir, project, group_name):
+    """Show a finished run's layers in the open project (used for a result received from another computer)."""
+    root = project.layerTreeRoot()
+    group = root.insertGroup(0, group_name)
+    added = 0
+    for spec in layer_specs(run_dir):
+        lyr = (QgsRasterLayer(spec["source"], spec["title"]) if spec["kind"] == "raster"
+               else QgsVectorLayer(spec["source"], spec["title"], "ogr"))
+        if not lyr.isValid():
+            continue
+        style_layer(lyr, spec)
+        project.addMapLayer(lyr, False)
+        node = QgsLayerTreeLayer(lyr)
+        group.insertChildNode(0, node)
+        node.setItemVisibilityChecked(bool(spec["visible"]))
+        added += 1
+    if not added:
+        root.removeChildNode(group)
+    return added
+
+
 def write_project(run_dir, qgz_path, group_name, crs_authid="EPSG:32638"):
     """Stand-alone .qgz with the same layers, styles and groups, using relative paths."""
     from qgis.core import Qgis, QgsCoordinateReferenceSystem

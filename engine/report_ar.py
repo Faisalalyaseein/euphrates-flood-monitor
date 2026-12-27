@@ -22,6 +22,8 @@ from .lang import T, english
 COL = {"new": "#e65014", "water": "#1f78b4", "rec": "#ffd228", "excl": "#c8cdd2", "unobs": "#9a9a9a", "event": "#5aaae6", "aoi": "#c00000", "missed": "#8e6bbf"}
 
 
+FAIR_PCT = 50.0              # a date must have seen this share of the area to be compared with others
+
 def L(t):
     """Keep a Latin run (date, id, number) in its own left-to-right isolate so Arabic sentences order it correctly."""
     return "‪" + str(t) + "‬"
@@ -290,8 +292,10 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
     an = max(st["analysed_km2"], 1e-9)
     pct = 100.0 * new_km2 / an
     best = max(rows, key=lambda r: (r["comparable_pct"], r["date"])) if rows else None
-    biggest = max(rows, key=lambda r: r["new_km2"]) if rows else None
-    smallest = min(rows, key=lambda r: r["new_km2"]) if rows else None
+    fair = [r for r in rows if r["observed_pct"] >= FAIR_PCT]          # a date that saw little cannot be "the smallest"
+    partial = [r for r in rows if r["observed_pct"] < FAIR_PCT]
+    biggest = max(fair, key=lambda r: r["new_km2"]) if fair else None
+    smallest = min(fair, key=lambda r: r["new_km2"]) if fair else None
     radar = cfg.sensor == "s1"
     gap = unobserved(tab, radar)
     secs = list(sec.sort_values("start_chainage_km").segment_id)          # every chosen section, observed or not
@@ -330,15 +334,20 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
               f"أي {_f(pct, 1)}٪ تقريباً من المساحة المحلَّلة ({_f(an, 1)} كم²).",
               f"The newly inundated area {inside} is about {_f(new_km2)} km² ({new_du:,.0f} dunam), "
               f"roughly {_f(pct, 1)}% of the analysed area ({_f(an, 1)} km²).")]
-    if len(rows) > 1 and biggest and smallest and biggest["date"] != smallest["date"]:
+    if len(fair) > 1 and biggest["date"] != smallest["date"]:
         why = (T("الاختلاف يعود لتغيّر الماء بين التواريخ، وقد يسبّبه أيضاً تموّج سطح الماء بالرياح في بعض صور الرادار.",
                  "The difference comes from water changing between dates; wind on the water can also cause it in some radar images.") if radar else
                T("الاختلاف يعود لتغيّر الماء بين التواريخ ولاختلاف نسبة الصور الخالية من الغيوم، لذلك انظر عمود «نسبة الرصد».",
                  "The difference comes from water changing between dates and from cloud cover, so look at the Observed column."))
-        read.append(T(f"بين التواريخ المرصودة كانت أكبر مساحة في {L(biggest['date'])} ({_f(biggest['new_km2'])} كم²) وأصغرها في "
+        read.append(T(f"بين التواريخ التي رُصد فيها نصف المنطقة على الأقل كانت أكبر مساحة في {L(biggest['date'])} ({_f(biggest['new_km2'])} كم²) وأصغرها في "
                       f"{L(smallest['date'])} ({_f(smallest['new_km2'])} كم²). ",
-                      f"Among the observed dates the largest area was on {biggest['date']} ({_f(biggest['new_km2'])} km²) and the smallest on "
-                      f"{smallest['date']} ({_f(smallest['new_km2'])} km²). ") + why)
+                      f"Among the dates that saw at least half of the area, the largest was on {biggest['date']} ({_f(biggest['new_km2'])} km²) and the "
+                      f"smallest on {smallest['date']} ({_f(smallest['new_km2'])} km²). ") + why)
+    if partial and len(rows) > 1:
+        which_ar = "، ".join(f"{L(r['date'])} ({r['observed_pct']:.0f}٪)" for r in partial)
+        which_en = ", ".join(f"{r['date']} ({r['observed_pct']:.0f}%)" for r in partial)
+        read.append(T(f"تواريخ رصدت أقل من نصف المنطقة فلا تُقارن مساحتها: {which_ar}.",
+                      f"Dates that saw less than half of the area, so their figures are not compared: {which_en}."))
     if radar:
         read.append(T(f"هذه نتيجة رادار: يرى خلال الغيوم، وتغطيته {_f(acc['valid_coverage_pct'], 1)}٪ من المنطقة. لكنه قد يحسب الأرض "
                       "الملساء ماءً، وقد لا يرى الماء تحت النخيل والقصب. راجع البقع على الخريطة قبل اعتماد الرقم.",

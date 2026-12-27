@@ -25,6 +25,7 @@ from scipy import ndimage
 
 from . import compat, guard
 from shapely.geometry import shape
+from . import monitor
 
 gdal.UseExceptions()
 
@@ -276,6 +277,7 @@ def read_band(scene: Scene, band: str, grid: Grid, cache_dir: Path, cfg: S2Confi
     """Return the raw DN array of one band, warped to `grid`. Cached on disk (uint16, SCL uint8)."""
     cache = Path(cache_dir) / "s2" / grid.key() / f"{scene.id}_{band}.tif"
     if cache.exists():
+        monitor.used(cache)
         ds = gdal.Open(str(cache)); arr = ds.GetRasterBand(1).ReadAsArray(); ds = None
         return arr
     if band not in scene.item.assets:
@@ -299,6 +301,7 @@ def read_band(scene: Scene, band: str, grid: Grid, cache_dir: Path, cfg: S2Confi
                 out = gdal.Warp(str(tmp), "/vsicurl/" + href, options=opts)
                 out = None
             os.replace(tmp, cache)
+            monitor.downloaded(cache)
             ds = gdal.Open(str(cache)); arr = ds.GetRasterBand(1).ReadAsArray(); ds = None
             return arr
         except Exception as e:
@@ -562,7 +565,8 @@ def build_period(label: str, region, crs: str, start: date, end: date, cache_dir
         _check_cancel(cancel)
         say(f"{label}: reading {sc.id}", i / len(scenes))
         try:
-            loaded.append(load_scene(sc, grid, cache_dir, cfg, cm, cancel))
+            with monitor.image(i + 1, len(scenes), sc.obs_date, "s2"):
+                loaded.append(load_scene(sc, grid, cache_dir, cfg, cm, cancel))
         except Cancelled:
             raise
         except ImageryError as e:

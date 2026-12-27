@@ -19,6 +19,15 @@ gdal.UseExceptions()
 FILE_TIF, FILE_JSON = "baseline_water.tif", "reference.json"
 
 
+NEAR_RIVER_M = 100.0      # the stored map is judged here: far from the river it holds «no data» on the excluded high ground
+
+
+def covers(valid, near) -> bool:
+    """Whether a stored map covers a section: most of the strip along the river has data in it."""
+    n = int(near.sum())
+    return n > 0 and int((valid & near).sum()) >= 0.5 * n
+
+
 def file_hash(path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
 

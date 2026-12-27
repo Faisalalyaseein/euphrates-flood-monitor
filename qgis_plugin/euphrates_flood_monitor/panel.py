@@ -17,6 +17,7 @@ from qgis.PyQt.QtWidgets import (QAbstractItemView, QButtonGroup, QDockWidget, Q
                                  QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea, QTableWidget, QTableWidgetItem,
                                  QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
+from .activity import Activity
 from .algorithm import MAX_EVENT_DAYS, FloodChangeAlgorithm as F, default_output_dir
 from .engine_loader import engine_module, engine_root, python_executable, subprocess_env
 from .widgets import DateBox, ListBox, NumberBox
@@ -35,6 +36,14 @@ class _Feedback(QgsProcessingFeedback):
     """Passes the messages of the running tool to the panel (signals are safe across threads)."""
     said = pyqtSignal(str)
     failed = pyqtSignal(str)
+    told = pyqtSignal(object)                # stage, section and image counts from the engine
+
+    def state(self, message):
+        self.told.emit(message)
+
+    def pushWarning(self, warning):
+        self.said.emit("WARNING: " + warning)
+        super().pushWarning(warning)
 
     def pushInfo(self, info):
         self.said.emit(info)
@@ -361,6 +370,12 @@ class InundationPanel(QDockWidget):
         self.b_pdf = button(T("التقرير PDF", "PDF report"), self._open_report)
         r.addWidget(self.b_pdf)
 
+        r.addWidget(_head(T("مشاركة النتيجة", "Share the result")))
+        self.b_export = button(T("صدّر النتيجة (ملف مضغوط)", "Export the result (zip)"), self.export_result)
+        self.b_import = button(T("افتح نتيجة مستلمة", "Open a received result"), self.import_result, True)
+        r.addWidget(self.b_export)
+        r.addWidget(self.b_import)
+
         self.b_more_results, more = _foldable()
         r.addWidget(self.b_more_results)
         r.addWidget(more)
@@ -406,6 +421,14 @@ class InundationPanel(QDockWidget):
         f.addWidget(self.bar)
         self.status = _note()
         f.addWidget(self.status)
+        old_activity = getattr(self, "activity", None)
+        self.activity = Activity()
+        if old_activity is not None:                      # rebuilt for the other language: keep the log
+            self.activity.lines, self.activity.counts, self.activity.stage = old_activity.lines, old_activity.counts, old_activity.stage
+            self.activity.started = old_activity.started
+            self.activity.log.setPlainText("\n".join(old_activity.lines))
+            self.activity.language_changed()
+        f.addWidget(self.activity)
 
         def scrolled(page):
             area = QScrollArea()
@@ -855,7 +878,8 @@ class InundationPanel(QDockWidget):
             self.status.setText(pick(why))
             return
         fb = _Feedback()
-        fb.said.connect(lambda t: self.status.setText(pick(t)))
+        fb.said.connect(lambda t: self.activity.say(t))
+        fb.told.connect(lambda e: self.activity.note(e))
         fb.failed.connect(self._failed)
         self.results, self._error = {}, ""
         self.result.clear()
@@ -865,6 +889,8 @@ class InundationPanel(QDockWidget):
         self.task = QgsProcessingAlgRunnerTask(alg, params, context, fb)
         self.task.progressChanged.connect(lambda p: self.bar.setValue(int(p)))
         self.task.executed.connect(self._done)
+        self.status.setText(T("يشتغل…", "Running…"))
+        self.activity.start()
         QgsApplication.taskManager().addTask(self.task)
 
     # ------------------------------------------------------------ image cache
@@ -911,6 +937,9 @@ class InundationPanel(QDockWidget):
 
     def _busy(self, on):
         self.b_clear.setEnabled(not on)
+        self.b_import.setEnabled(not on)
+        if on:
+            self.b_export.setEnabled(False)
         self.b_run.setEnabled(not on)
         self.b_check.setEnabled(not on)
         self.b_cancel.setEnabled(on)
@@ -940,9 +969,11 @@ class InundationPanel(QDockWidget):
         self.task = None
         self._busy(False)
         if not successful or not results or F.O_KM2 not in results:
-            self.status.setText(pick(self._error) if self._error else T("لم يكتمل التشغيل (أُلغي أو تعذر). التفاصيل في سجل QGIS.", "The run did not finish (cancelled or failed). See the QGIS log."))
+            self.status.setText(pick(self._error) if self._error else T("لم يكتمل التشغيل (أُلغي أو تعذر). التفاصيل في سجل العمليات.", "The run did not finish (cancelled or failed). See the activity log."))
+            self.activity.finish(False, why=self._error)
             return
         self.results = dict(results)
+        self.activity.finish(True, results.get(F.O_RUN))
         try:
             from processing.gui.Postprocessing import handleAlgorithmResults
             handleAlgorithmResults(self._alg, self._context, self._fb)          # loads the result layers
@@ -966,6 +997,7 @@ class InundationPanel(QDockWidget):
         self.b_dash.setEnabled(self._dashboard() is not None)
         self.b_map.setEnabled(bool(results.get(F.O_RUN)))
         self.b_review.setEnabled(bool(results.get(F.O_RUN)) and self.open_review is not None)
+        self.b_export.setEnabled(bool(results.get(F.O_RUN)))
         self.b_priority.setEnabled(bool(results.get(F.O_RUN)))
         self.b_brief.setEnabled(self._report_file("موقف_المدير.html") is not None)
         self.b_kml.setEnabled(self._report_file("مواقع_الغمر.kml") is not None)
@@ -1020,11 +1052,138 @@ class InundationPanel(QDockWidget):
         try:
             req_file = Path(tempfile.mkdtemp(prefix="efm_confirm_")) / "confirm.json"
             req_file.write_text(json.dumps({"confirm": str(run_dir)}, ensure_ascii=False), encoding="utf-8")
+            self.activity.start(T("بدأت المقارنة بالصور البصرية.", "Comparing with optical images."))
             self._start_after_run(req_file, T("يقارن بالصور البصرية… قد ينزّل صوراً.", "Comparing with optical images… may download some."))
             self.b_cancel.setEnabled(True)
         except Exception as e:
             self.proc = None
             self._rank_done(T("تعذرت المقارنة: ", "The comparison failed: ") + str(e))
+
+    # ------------------------------------------------------------ sending a result, and opening a received one
+    def _exchange(self, request, message, done):
+        try:
+            req_file = Path(tempfile.mkdtemp(prefix="efm_exchange_")) / "exchange.json"
+            req_file.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
+            self.b_import.setEnabled(False)
+            self.b_export.setEnabled(False)
+            self._start_after_run(req_file, message, done)
+        except Exception as e:
+            self.proc = None
+            self._exchange_over(T("لم يكتمل: ", "It did not finish: ") + str(e))
+
+    def _exchange_over(self, text):
+        self._rank_done(text)
+        self.b_import.setEnabled(True)
+        self.b_export.setEnabled(bool(self.results.get(F.O_RUN)))
+
+    def _answer(self):
+        """The engine's last result or error after it has finished."""
+        out = (getattr(self, "_output", b"") + bytes(self.proc.readAllStandardOutput())).decode("utf-8", "replace")
+        err = bytes(self.proc.readAllStandardError()).decode("utf-8", "replace")
+        self.proc = None
+        msg = None
+        for line in out.splitlines():
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get("type") in ("result", "error"):
+                msg = m
+        return msg or {"type": "error", "message": err[-300:]}
+
+    def _ask_images(self, size_text):
+        box = QMessageBox(self.iface.mainWindow())
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle(T("تصدير النتيجة", "Export the result"))
+        box.setText(T(f"تضمّ الصور المنزّلة لهذا التشغيل ({size_text})؟\n\nلا: يكفي للاطلاع (التقرير والداشبورد والطبقات).\n"
+                      "نعم: الملف أكبر، ويقدر المستلم يعيد التشغيل بدون ما ينزّلها.",
+                      f"Include the images this run downloaded ({size_text})?\n\nNo: enough to read it (report, dashboard, layers).\n"
+                      "Yes: a larger file; the other computer can run it again without downloading them."))
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+        box.setDefaultButton(QMessageBox.No)
+        box.button(QMessageBox.Yes).setText(T("نعم، ضمّها", "Yes, include"))
+        box.button(QMessageBox.No).setText(T("لا", "No"))
+        box.button(QMessageBox.Cancel).setText(T("إلغاء", "Cancel"))
+        answer = box.exec_()
+        return None if answer == QMessageBox.Cancel else answer == QMessageBox.Yes
+
+    def export_result(self):
+        run = self.results.get(F.O_RUN)
+        if not run or self.proc is not None or self.task is not None:
+            return
+        run = Path(run)
+        target, _ = QFileDialog.getSaveFileName(self.iface.mainWindow(), T("احفظ الحزمة", "Save the package"),
+                                                str(run.parent / (run.name + ".zip")), "Zip (*.zip)")
+        if not target:
+            return
+        with_images = False
+        try:
+            exchange = engine_module("exchange")
+            images = exchange.image_files(run, self._cache_folder())
+            if images:
+                with_images = self._ask_images(engine_module("storage").human(exchange.size_of(images)))
+                if with_images is None:
+                    return
+        except Exception:
+            pass                                             # without the images the export still works
+        self._exchange({"export": {"run_dir": str(run), "target": target, "images": with_images}},
+                       T("يجهّز الملف المضغوط…", "Packing the result…"), self._exported)
+
+    def _exported(self, *_):
+        msg = self._answer()
+        if msg["type"] == "error":
+            self._exchange_over(T("لم يكتمل التصدير.\n", "The export did not finish.\n") + msg.get("message", ""))
+            return
+        size = engine_module("storage").human(msg["bytes"])
+        images = T(f"، مع {msg['images']} ملف صور", f", with {msg['images']} image files") if msg["images"] else ""
+        self._exchange_over(T(f"جاهز ({size}{images}):\n", f"Ready ({size}{images}):\n") + "\u2066" + msg["path"] + "\u2069")
+        self._open(str(Path(msg["path"]).parent))
+
+    def import_result(self):
+        if self.proc is not None or self.task is not None:
+            return
+        package, _ = QFileDialog.getOpenFileName(self.iface.mainWindow(), T("اختر الحزمة المستلمة", "Choose the received package"), "", "Zip (*.zip)")
+        if not package:
+            return
+        results_dir = self.folder.text().strip() or default_output_dir()
+        self._exchange({"receive": {"package": package, "results_dir": results_dir}}, T("يفتح الحزمة…", "Opening the package…"), self._received)
+
+    def _received(self, *_):
+        msg = self._answer()
+        if msg["type"] == "error":
+            self._exchange_over(T("تعذر فتح الحزمة.\n", "The package could not be opened.\n") + msg.get("message", ""))
+            return
+        try:
+            self.show_run(msg["run_dir"])
+        except Exception as e:
+            self._exchange_over(T("استُلمت لكن تعذر عرضها: ", "Received, but it could not be shown: ") + str(e))
+            return
+        images = T(f" وأضيف {msg['images']} ملف صور للمخزّن.", f" {msg['images']} image files were added to the cache.") if msg["images"] else ""
+        self._exchange_over(T("انفتحت النتيجة المستلمة.", "The received result is open.") + images)
+
+    def show_run(self, run_dir):
+        """A finished run from its folder: its layers on the map and its buttons on the results tab."""
+        from . import styling
+        run_dir = Path(run_dir)
+        read = lambda name: json.loads((run_dir / name).read_text(encoding="utf-8"))
+        cfg = read("config.json")
+        csv_file = run_dir / "tables" / "section_statistics.csv"
+        with open(csv_file, encoding="utf-8-sig", newline="") as f:
+            total = next(r for r in csv.DictReader(f) if r["segment_id"] == "CORRIDOR")
+        km2 = float(total["newly_inundated_area_km2_filled"])
+        pdf = run_dir / "report" / "تقرير_الغمر.pdf"
+        self.results = {F.O_RUN: str(run_dir), F.O_CSV: str(csv_file), F.O_KM2: km2, F.O_DUNAM: km2 * 400, F.O_PDF: str(pdf) if pdf.exists() else ""}
+        self._radar_result = cfg.get("sensor") == "s1"
+        event = cfg.get("event") or ["", ""]
+        styling.add_to_project(run_dir, QgsProject.instance(), f"Inundation change {event[0]} to {event[1]}")
+        group = QgsProject.instance().layerTreeRoot().findGroup(f"Inundation change {event[0]} to {event[1]}")
+        layers = [n.layer() for n in group.findLayers() if n.layer() and n.layer().name() == "Study area"] if group else []
+        if layers:
+            box = QgsCoordinateTransform(layers[0].crs(), self.canvas.mapSettings().destinationCrs(), QgsProject.instance()).transformBoundingBox(layers[0].extent())
+            self.canvas.setExtent(box)
+            self.canvas.refresh()
+        self.tabs.setCurrentIndex(1)
+        self._show_result(self.results)
 
     # ------------------------------------------------------------ report and dashboard
     def _open_report(self):
@@ -1091,8 +1250,9 @@ class InundationPanel(QDockWidget):
         self.proc = QProcess(self)
         self.proc.setProcessEnvironment(env)
         self.proc.setWorkingDirectory(str(root))
-        self._output = b""
+        self._output, self._pending = b"", b""
         self.proc.readyReadStandardOutput.connect(self._progress_line)
+        self.proc.finished.connect(self._activity_done)              # before `done`, which forgets the process
         self.proc.finished.connect(done or self._ranked)
         self.proc.errorOccurred.connect(self._rank_failed_to_start)
         self.b_priority.setEnabled(False)
@@ -1107,13 +1267,25 @@ class InundationPanel(QDockWidget):
             return
         chunk = bytes(self.proc.readAllStandardOutput())
         self._output += chunk
-        for line in chunk.decode("utf-8", "replace").splitlines():
+        lines = (self._pending + chunk).split(b"\n")
+        self._pending = lines.pop()                      # a line can arrive in two pieces
+        for line in lines:
             try:
-                m = json.loads(line)
+                m = json.loads(line.decode("utf-8", "replace"))
             except ValueError:
                 continue
-            if m.get("type") == "progress":
-                self.status.setText(m.get("message", ""))
+            if m.get("type") == "state":
+                self.activity.note(m)
+            elif m.get("type") == "progress":
+                self.activity.say(m.get("message", ""))
+                if not self.activity.running:
+                    self.status.setText(m.get("message", ""))
+
+    def _activity_done(self, *_):
+        if not self.activity.running or self.proc is None:
+            return
+        self._output += bytes(self.proc.readAllStandardOutput())
+        self.activity.finish(b'"type": "result"' in self._output)
 
     def _rank_done(self, text):
         self.b_priority.setEnabled(True)
