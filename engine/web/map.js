@@ -4,7 +4,10 @@
   var holder = document.getElementById("efm-data");
   if (!holder || !window.L) { return; }
   var D = JSON.parse(holder.textContent);
-  var LV = { high: ["#b91c1c", "■", "عالية"], medium: ["#d97706", "◆", "متوسطة"], low: ["#64748b", "●", "منخفضة"] };
+  var EN = D.lang === "en", DIR = EN ? "ltr" : "rtl";
+  function T(ar, en) { return EN ? en : ar; }               // the words in the language of the page
+  var LV = { high: ["#b91c1c", "■", T("عالية", "High")], medium: ["#d97706", "◆", T("متوسطة", "Medium")], low: ["#64748b", "●", T("منخفضة", "Low")] };
+  var SEP = T("، ", ", "), DU = T(" دونم", " dunam");
   var R = 6378137, DUNAM = 2500;
 
   var map = L.map("efm-map", { preferCanvas: true, zoomSnap: 0.5 });
@@ -24,7 +27,7 @@
     style: { color: "#e65014", weight: 1.5, fillColor: "#e65014", fillOpacity: 0.75 },
     onEachFeature: function (f, layer) {
       var m2 = f.properties.m2;
-      layer.bindPopup("<div dir='rtl'><b>غمر جديد</b><br>" + fmt(m2 / DUNAM, 2) + " دونم (" + fmt(m2, 0) + " م²)</div>");
+      layer.bindPopup("<div dir='" + DIR + "'><b>" + T("غمر جديد", "New inundation") + "</b><br>" + fmt(m2 / DUNAM, 2) + DU + " (" + fmt(m2, 0) + T(" م²", " m²") + ")</div>");
     }
   });
   var river = L.polyline(D.river, { color: "#14289f", weight: 1.5, dashArray: "6 5", interactive: false });
@@ -44,10 +47,16 @@
   });
   places.addTo(map);
 
-  var over = { "صورة القمر من فترة الغمر": picture, "الغمر الجديد": flood, "مياه المقارنة (قبل الغمر)": water,
-               "خط النهر": river, "المواقع المرقّمة": places };
-  if (D.missed.length) { over["ما انشاف (بلا صورة)"] = missed; }
-  L.control.layers({ "بدون خلفية (يعمل بلا إنترنت)": none, "صور Esri (تحتاج إنترنت)": esri }, over, { collapsed: true }).addTo(map);
+  var over = {}, base = {};
+  over[T("صورة القمر من فترة الغمر", "Satellite image of the inundation period")] = picture;
+  over[T("الغمر الجديد", "New inundation")] = flood;
+  over[T("مياه المقارنة (قبل الغمر)", "Water before the inundation")] = water;
+  over[T("خط النهر", "River line")] = river;
+  over[T("المواقع المرقّمة", "Numbered places")] = places;
+  if (D.missed.length) { over[T("ما انشاف (بلا صورة)", "Not observed (no image)")] = missed; }
+  base[T("بدون خلفية (يعمل بلا إنترنت)", "No background (works offline)")] = none;
+  base[T("صور Esri (تحتاج إنترنت)", "Esri imagery (needs internet)")] = esri;
+  L.control.layers(base, over, { collapsed: true }).addTo(map);
   // the run's picture would hide the Esri imagery, so choosing Esri switches it off (it can be ticked again)
   map.on("baselayerchange", function (e) { if (e.layer === esri) { map.removeLayer(picture); } else { picture.addTo(map); picture.eachLayer(function (l) { l.bringToBack(); }); } });
   var whole = L.latLngBounds(D.river.length ? D.river : D.bounds);
@@ -57,15 +66,15 @@
   function esc(t) { var d = document.createElement("div"); d.textContent = t; return d.innerHTML; }
   function links(lat, lon) {
     var p = lat.toFixed(5) + "," + lon.toFixed(5);
-    return "<a target='_blank' rel='noopener' href='https://www.google.com/maps?q=" + p + "&t=k'><bdi>خرائط Google</bdi></a> · " +
+    return "<a target='_blank' rel='noopener' href='https://www.google.com/maps?q=" + p + "&t=k'><bdi>" + T("خرائط Google", "Google Maps") + "</bdi></a> · " +
       "<a target='_blank' rel='noopener' href='https://browser.dataspace.copernicus.eu/?zoom=15&lat=" + lat.toFixed(5) +
       "&lng=" + lon.toFixed(5) + "'><bdi>Copernicus Browser</bdi></a>";
   }
   function popup(s) {
     var lv = LV[s.level];
-    return "<div dir='rtl'><b style='color:" + lv[0] + "'>" + s.rank + ". " + lv[1] + " " + lv[2] + "</b><br>" +
-      esc(s.reasons.join("، ")) + "<br>" + fmt(s.area_dunam, 1) + " دونم، كم " + fmt(s.km, 1) +
-      "<br>الثقة: " + esc(s.confidence) + (s.confidence_reasons.length ? " (" + esc(s.confidence_reasons.join("، ")) + ")" : "") +
+    return "<div dir='" + DIR + "'><b style='color:" + lv[0] + "'>" + s.rank + ". " + lv[1] + " " + lv[2] + "</b><br>" +
+      esc(s.reasons.join(SEP)) + "<br>" + fmt(s.area_dunam, 1) + DU + SEP + T("كم ", "km ") + fmt(s.km, 1) +
+      "<br>" + T("الثقة: ", "Confidence: ") + esc(s.confidence) + (s.confidence_reasons.length ? " (" + esc(s.confidence_reasons.join(SEP)) + ")" : "") +
       "<br><bdi dir='ltr'>" + s.lat.toFixed(5) + ", " + s.lon.toFixed(5) + "</bdi><br>" + links(s.lat, s.lon) + "</div>";
   }
 
@@ -142,7 +151,7 @@
   }
   button.addEventListener("click", function () {
     arm(!drawing);
-    if (drawing) { panel.innerHTML = "<p>اسحب على الخريطة لرسم المستطيل.</p>"; }
+    if (drawing) { panel.innerHTML = "<p>" + T("اسحب على الخريطة لرسم المستطيل.", "Drag on the map to draw the rectangle.") + "</p>"; }
   });
   document.getElementById("efm-clear").addEventListener("click", function () {
     arm(false);
@@ -181,29 +190,29 @@
     var tall = map.distance([s, w], [n, w]) / 1000;
     var c = b.getCenter();
     var rows = [
-      ["الغمر الجديد داخل المستطيل", fmt(f.m2 / DUNAM, 1) + " دونم"],
-      ["بالمتر المربع", fmt(f.m2, 0) + " م²"],
-      ["بالكيلومتر المربع", fmt(f.m2 / 1e6, 3) + " كم²"],
-      ["عدد البقع", String(f.count)],
-      ["مياه المقارنة (قبل الغمر)", fmt(ref.m2 / DUNAM, 0) + " دونم"],
-      ["أبعاد المستطيل", fmt(wide, 2) + " × " + fmt(tall, 2) + " كم"],
-      ["المواقع", "عالية " + count.high + "، متوسطة " + count.medium + "، منخفضة " + count.low],
-      ["زراعة وأشجار مغمورة في هذه المواقع", fmt(farm, 1) + " دونم"]
+      [T("الغمر الجديد داخل المستطيل", "New inundation inside the rectangle"), fmt(f.m2 / DUNAM, 1) + DU],
+      [T("بالمتر المربع", "In square metres"), fmt(f.m2, 0) + T(" م²", " m²")],
+      [T("بالكيلومتر المربع", "In square kilometres"), fmt(f.m2 / 1e6, 3) + T(" كم²", " km²")],
+      [T("عدد البقع", "Patches"), String(f.count)],
+      [T("مياه المقارنة (قبل الغمر)", "Water before the inundation"), fmt(ref.m2 / DUNAM, 0) + DU],
+      [T("أبعاد المستطيل", "Rectangle size"), fmt(wide, 2) + " × " + fmt(tall, 2) + T(" كم", " km")],
+      [T("المواقع", "Places"), LV.high[2] + " " + count.high + SEP + LV.medium[2] + " " + count.medium + SEP + LV.low[2] + " " + count.low],
+      [T("زراعة وأشجار مغمورة في هذه المواقع", "Crops and trees under water at these places"), fmt(farm, 1) + DU]
     ];
     if (here.length) {
       var kms = here.map(function (p) { return p.km; });
-      rows.push(["الكيلومتر على النهر", fmt(Math.min.apply(null, kms), 1) + " إلى " + fmt(Math.max.apply(null, kms), 1)]);
+      rows.push([T("الكيلومتر على النهر", "River km"), fmt(Math.min.apply(null, kms), 1) + T(" إلى ", " to ") + fmt(Math.max.apply(null, kms), 1)]);
     }
     var html = "<table>" + rows.map(function (r) { return "<tr><th>" + r[0] + "</th><td><bdi>" + r[1] + "</bdi></td></tr>"; }).join("") + "</table>";
     here.sort(function (x, y) { return x.rank - y.rank; });
     if (here.length) {
       html += "<ol>" + here.slice(0, 8).map(function (p) {
         return "<li value='" + p.rank + "'><a href='#efm-map' onclick='return efmGo(" + p.rank + ")' style='color:" + LV[p.level][0] + "'>" +
-          LV[p.level][1] + " " + fmt(p.area_dunam, 1) + " دونم</a></li>";
-      }).join("") + "</ol>" + (here.length > 8 ? "<p>و" + (here.length - 8) + " مواقع أخرى (في ملف CSV).</p>" : "");
+          LV[p.level][1] + " " + fmt(p.area_dunam, 1) + DU + "</a></li>";
+      }).join("") + "</ol>" + (here.length > 8 ? "<p>" + T("و" + (here.length - 8) + " مواقع أخرى (في ملف CSV).", "and " + (here.length - 8) + " more places (in the CSV file).") + "</p>" : "");
     }
-    html += "<p>" + links(c.lat, c.lng) + "</p><p><button id='efm-csv'>حمّل أرقام التحديد (CSV)</button></p>" +
-      "<p class='muted'>التحديد على الشاشة للاطلاع. الرقم المعتمد هو رقم التقرير.</p>";
+    html += "<p>" + links(c.lat, c.lng) + "</p><p><button id='efm-csv'>" + T("حمّل أرقام التحديد (CSV)", "Download these figures (CSV)") + "</button></p>" +
+      "<p class='muted'>" + T("التحديد على الشاشة للاطلاع. الرقم المعتمد هو رقم التقرير.", "A selection on screen is for reference. The figure to quote is the report's.") + "</p>";
     panel.innerHTML = html;
     last = { rows: rows, sites: here, bounds: [w, s, e, n], flood_m2: f.m2, patches: f.count };
     document.getElementById("efm-csv").addEventListener("click", download);
@@ -212,11 +221,11 @@
   function download() {
     var cell = function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; };
     var lines = last.rows.map(function (r) { return [r[0], r[1]]; });
-    lines.push(["غرب، جنوب، شرق، شمال", last.bounds.map(function (v) { return v.toFixed(5); }).join(" ")]);
+    lines.push([T("غرب، جنوب، شرق، شمال", "West, south, east, north"), last.bounds.map(function (v) { return v.toFixed(5); }).join(" ")]);
     lines.push([]);
-    lines.push(["الترتيب", "الدرجة", "دونم", "الكيلومتر", "خط العرض", "خط الطول", "السبب"]);
+    lines.push([T("الترتيب", "Order"), T("الدرجة", "Level"), T("دونم", "Dunam"), T("الكيلومتر", "km"), T("خط العرض", "Latitude"), T("خط الطول", "Longitude"), T("السبب", "Reason")]);
     last.sites.forEach(function (p) {
-      lines.push([p.rank, LV[p.level][2], p.area_dunam, p.km, p.lat, p.lon, p.reasons.join("، ")]);
+      lines.push([p.rank, LV[p.level][2], p.area_dunam, p.km, p.lat, p.lon, p.reasons.join(SEP)]);
     });
     var text = "\ufeff" + lines.map(function (l) { return l.map(cell).join(","); }).join("\r\n");
     var a = document.createElement("a");

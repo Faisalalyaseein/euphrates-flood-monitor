@@ -20,6 +20,8 @@ import shapely
 from shapely.geometry import mapping
 from shapely.ops import linemerge, substring, unary_union
 
+from .lang import T, english
+
 gdal.UseExceptions()
 WEB = Path(__file__).resolve().parent / "web"
 UTM, LL, MERC = "EPSG:32638", "EPSG:4326", "EPSG:3857"
@@ -170,13 +172,19 @@ def section(run_dir, cfg: dict, data: dict, reviewed: bool) -> str:
     packed = collect(run_dir, cfg, data, reviewed)
     if not packed["river"] and not packed["flood"]["features"]:
         return ""
-    empty = ("<p>اضغط «حدد مستطيلاً» ثم اسحب على الخريطة، فتظهر هنا مساحة الغمر داخله.</p>"
-             "<p class='muted'>وانقر على أي موقع مرقّم أو بقعة برتقالية لتفاصيلها.</p>")
+    empty = T("<p>اضغط «حدد مستطيلاً» ثم اسحب على الخريطة، فتظهر هنا مساحة الغمر داخله.</p>"
+              "<p class='muted'>وانقر على أي موقع مرقّم أو بقعة برتقالية لتفاصيلها.</p>",
+              "<p>Press Select a rectangle, then drag on the map: the inundated area inside it appears here.</p>"
+              "<p class='muted'>Click a numbered place or an orange patch for its details.</p>")
+    packed["lang"] = "en" if english() else "ar"
     payload = json.dumps(packed, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    return (f'<style>{leaflet_css}{CSS}</style>'
-            f'<section class="c1 live"><h2>الخريطة التفاعلية</h2><div class="tools">'
-            f'<button id="efm-rect" type="button">▭ حدد مستطيلاً</button><button id="efm-clear" type="button">امسح التحديد</button>'
-            f'<button id="efm-all" type="button">كل المقطع</button></div>'
+    css = CSS
+    if english():
+        css = css.replace("direction:rtl;text-align:right", "direction:ltr;text-align:left").replace('content:"الطبقات والخلفية"', 'content:"Layers and background"')
+    return (f'<style>{leaflet_css}{css}</style>'
+            f'<section class="c1 live"><h2>{T("الخريطة التفاعلية", "Interactive map")}</h2><div class="tools">'
+            f'<button id="efm-rect" type="button">▭ {T("حدد مستطيلاً", "Select a rectangle")}</button><button id="efm-clear" type="button">{T("امسح التحديد", "Clear")}</button>'
+            f'<button id="efm-all" type="button">{T("كل المقطع", "Whole stretch")}</button></div>'
             f'<div class="mapbox"><aside id="efm-result" data-empty="{empty.replace(chr(34), "&quot;")}">{empty}</aside>'
             f'<div id="efm-map" dir="ltr"></div></div></section>'
             f'<script>{leaflet_js}</script><script type="application/json" id="efm-data">{payload}</script>'

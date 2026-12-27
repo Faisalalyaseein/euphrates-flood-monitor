@@ -24,6 +24,8 @@ from scipy import ndimage
 from shapely.geometry import Point
 from shapely.ops import linemerge, unary_union
 
+from .lang import T, english
+
 gdal.UseExceptions()
 ROOT = Path(__file__).resolve().parents[1]
 UTM = "EPSG:32638"
@@ -47,6 +49,10 @@ DEFAULT_RULES = {
 
 # ---------------------------------------------------------------- the rules
 
+def level_name(level: str) -> str:
+    return T(LEVEL_AR[level], level.title())
+
+
 def load_rules(path=None) -> dict:
     rules = json.loads(json.dumps(DEFAULT_RULES))
     path = Path(path) if path else ROOT / "data" / "priority_rules.json"
@@ -63,7 +69,7 @@ def load_rules(path=None) -> dict:
 
 
 def _dates(n: int) -> str:
-    return "تاريخين" if n == 2 else f"{n} تواريخ"
+    return T("تاريخين" if n == 2 else f"{n} تواريخ", f"{n} dates")
 
 
 def judge(site: dict, rules: dict, radar: bool = False) -> dict:
@@ -72,43 +78,45 @@ def judge(site: dict, rules: dict, radar: bool = False) -> dict:
     wet = site.get("dates_wet")
     triggers = {"high": [], "medium": []}
     for a in site.get("assets") or []:
-        triggers["high"].append(f"يصل الغمر إلى {a['name']}" if a["m"] < 1 else f"قرب {a['name']} ({a['m']:.0f} م)")
+        triggers["high"].append(T(f"يصل الغمر إلى {a['name']}", f"water reaches {a['name']}") if a["m"] < 1
+                                else T(f"قرب {a['name']} ({a['m']:.0f} م)", f"near {a['name']} ({a['m']:.0f} m)"))
     for level in ("high", "medium"):
         r = rules[level]
         if area >= r["area_dunam"]:
-            triggers[level].append(f"مساحة كبيرة ({area:.0f} دونم)")
+            triggers[level].append(T(f"مساحة كبيرة ({area:.0f} دونم)", f"large area ({area:.0f} dunam)"))
         if farm is not None and farm >= r["farm_dunam"]:
-            triggers[level].append(f"زراعة أو أشجار مغمورة {farm:.0f} دونم")
+            triggers[level].append(T(f"زراعة أو أشجار مغمورة {farm:.0f} دونم", f"crops or trees under water, {farm:.0f} dunam"))
         if near is not None and near <= r["builtup_within_m"] and area >= r.get("builtup_min_area_dunam", 0):
-            triggers[level].append("أبنية ملاصقة" if near < 15 else f"أبنية على بعد {near:.0f} م")
+            triggers[level].append(T("أبنية ملاصقة", "buildings right next to it") if near < 15 else T(f"أبنية على بعد {near:.0f} م", f"buildings {near:.0f} m away"))
     if wet is not None and wet >= 2 and area >= rules["medium"]["persist_min_area_dunam"]:
-        triggers["medium"].append(f"بقي الماء في {_dates(wet)}")
+        triggers["medium"].append(T(f"بقي الماء في {_dates(wet)}", f"water stayed on {_dates(wet)}"))
     level = "high" if triggers["high"] else "medium" if triggers["medium"] else "low"
     check = _optical(site) if radar else None
     if check is not None and check[0] != "unseen":
         kind, when = check
-        text, why = {"confirmed": ("يؤكده البصري", f"ماء في صورة {when}"),
-                     "partly": ("يؤكده البصري جزئياً", f"جزء منه ماء في صورة {when}"),
-                     "not_shown": ("لم يظهر في البصري", f"لا ماء في صورة {when} (انحسر أو خطأ رادار)")}[kind]
-        return {"level": level, "level_ar": LEVEL_AR[level], "reasons": triggers.get(level) or ["لا ينطبق معيار أعلى"],
+        text, why = {"confirmed": (T("يؤكده البصري", "Confirmed by optical"), T(f"ماء في صورة {when}", f"water in the image of {when}")),
+                     "partly": (T("يؤكده البصري جزئياً", "Partly confirmed by optical"), T(f"جزء منه ماء في صورة {when}", f"part of it is water in the image of {when}")),
+                     "not_shown": (T("لم يظهر في البصري", "Not seen in optical"),
+                                   T(f"لا ماء في صورة {when} (انحسر أو خطأ رادار)", f"no water in the image of {when} (receded, or a radar error)"))}[kind]
+        return {"level": level, "level_ar": level_name(level), "reasons": triggers.get(level) or [T("لا ينطبق معيار أعلى", "no higher criterion applies")],
                 "confidence": text, "confidence_reasons": [why]}
     doubts = []
     if radar:
-        doubts.append("رادار فقط")
+        doubts.append(T("رادار فقط", "radar only"))
     if check is not None:
-        doubts.append("لا صورة بصرية صافية بعد")
+        doubts.append(T("لا صورة بصرية صافية بعد", "no clear optical image yet"))
     if wet is None:
-        doubts.append("عدد التواريخ غير محفوظ")
+        doubts.append(T("عدد التواريخ غير محفوظ", "number of dates not saved"))
     elif wet == 0:
-        doubts.append("مضافة يدوياً")
+        doubts.append(T("مضافة يدوياً", "added by hand"))
     elif wet == 1:
-        doubts.append("ظهر في تاريخ واحد")
+        doubts.append(T("ظهر في تاريخ واحد", "seen on one date only"))
     if (site.get("river_m") or 0) > rules["far_from_river_m"]:
-        doubts.append(f"يبعد {site['river_m']:.0f} م عن النهر")
+        doubts.append(T(f"يبعد {site['river_m']:.0f} م عن النهر", f"{site['river_m']:.0f} m from the river"))
     if area < rules["small_area_dunam"]:
-        doubts.append("مساحة صغيرة")
-    return {"level": level, "level_ar": LEVEL_AR[level], "reasons": triggers.get(level) or ["لا ينطبق معيار أعلى"],
-            "confidence": ASK if doubts else "أوضح", "confidence_reasons": doubts}
+        doubts.append(T("مساحة صغيرة", "small area"))
+    return {"level": level, "level_ar": level_name(level), "reasons": triggers.get(level) or [T("لا ينطبق معيار أعلى", "no higher criterion applies")],
+            "confidence": T(ASK, "To confirm") if doubts else T("أوضح", "Clearer"), "confidence_reasons": doubts}
 
 
 def _optical(site: dict):
@@ -355,19 +363,43 @@ def compute(run_dir, assets=None, rules=None) -> dict:
         from shapely.ops import substring
         part = substring(route, a * 1000, b * 1000).simplify(100)
         line = [[round(x), round(y)] for x, y, *_ in part.coords]
-    notes = ["الدرجة ترتيب للكشف الميداني وليست تقديراً للأضرار. العتبات اقتراح قابل للتغيير (priority_rules.json).",
-             "الأداة لا ترصد الماء داخل المناطق المبنية، لذلك يُقاس قرب الأبنية لا الغمر داخلها."]
-    if not windows and unions:
-        notes.append("غطاء الأرض غير متوفر لهذه النتيجة، فلم تُحتسب الأبنية ولا الزراعة.")
-    if not mine:
-        notes.append("لم تُضف طبقات المديرية (مضخات، سداد، طرق، جسور)، فلم تُحتسب المنشآت.")
-    if radar:
-        notes.insert(0, confirm.sentence(checked))
+    notes = _notes(radar, checked, bool(windows) or not unions, bool(mine))
     data = {"optical_check": checked, "approved": bool(review), "reviewer": review.get("reviewer"), "rules": rules,
             "assets": [n for n, _ in mine], "landcover": "ESA WorldCover" if windows else None,
             "counts": {lv: sum(s["level"] == lv for s in sites) for lv in LEVELS},
             "stretch_km": [a, b], "line": line, "sites": sites, "notes": notes}
     _save(run_dir, data, "review" if review else "report")
+    return data
+
+
+def _notes(radar: bool, checked, land: bool, own: bool) -> list:
+    notes = [T("الدرجة ترتيب للكشف الميداني وليست تقديراً للأضرار. العتبات اقتراح قابل للتغيير (priority_rules.json).",
+               "The level orders the field visits; it is not a damage estimate. The thresholds are a proposal and can be changed (priority_rules.json)."),
+             T("الأداة لا ترصد الماء داخل المناطق المبنية، لذلك يُقاس قرب الأبنية لا الغمر داخلها.",
+               "The tool does not detect water inside built-up areas, so it measures closeness to buildings, not flooding inside them.")]
+    if not land:
+        notes.append(T("غطاء الأرض غير متوفر لهذه النتيجة، فلم تُحتسب الأبنية ولا الزراعة.",
+                       "Land cover is not available for this result, so buildings and farming were not counted."))
+    if not own:
+        notes.append(T("لم تُضف طبقات المديرية (مضخات، سداد، طرق، جسور)، فلم تُحتسب المنشآت.",
+                       "No Directorate layers (pumps, levees, roads, bridges) were added, so structures were not counted."))
+    if radar:
+        from . import confirm
+        notes.insert(0, confirm.sentence(checked))
+    return notes
+
+
+def translated(data: dict, radar: bool) -> dict:
+    """A saved list with its words in the current language. The measures, the order and the levels stay as they were."""
+    data = json.loads(json.dumps(data))
+    for site in data.get("sites") or []:
+        if english() and site.get("optical_dates"):
+            site["optical_dates"] = site["optical_dates"].replace("، ", ", ")
+        level = site.get("level")
+        site.update(judge(site, data["rules"], radar))
+        if level:
+            site["level"], site["level_ar"] = level, level_name(level)
+    data["notes"] = _notes(radar, data.get("optical_check"), data.get("landcover") is not None or not data.get("sites"), bool(data.get("assets")))
     return data
 
 
@@ -429,31 +461,39 @@ TOP = 15
 
 
 def short_reasons(site: dict, n: int = 2) -> str:
-    return "، ".join(site["reasons"][:n])
+    return T("، ", ", ").join(site["reasons"][:n])
 
 
 def for_report(data: dict) -> dict:
     """The part of the list that goes into the report's summary."""
     c = data["counts"]
-    rows = [[str(s["rank"]), f"{SYMBOL[s['level']]} {s['level_ar']}", f"{s['km']:.1f}", f"{s['area_dunam']:.1f}", short_reasons(s),
+    rows = [[str(s["rank"]), f"{SYMBOL[s['level']]} {level_name(s['level'])}", f"{s['km']:.1f}", f"{s['area_dunam']:.1f}", short_reasons(s),
              s["confidence"], f"\u202a{s['lat']:.5f}, {s['lon']:.5f}\u202c"] for s in data["sites"][:TOP]]
     total = len(data["sites"])
-    return {"title": "المواقع التي تستحق الانتباه", "counts": c,
-            "line": (f"{total} موقعاً: {c['high']} عالية، {c['medium']} متوسطة، {c['low']} منخفضة."
-                     + (f" يظهر هنا أول {TOP}، والقائمة الكاملة في tables/priority_sites.csv." if total > TOP else ""))
-            if total else "لا توجد مساحات غمر جديدة.",
-            "head": ["#", "الدرجة", "الكيلومتر", "دونم", "السبب", "الثقة", "الإحداثيات"], "rows": rows,
+    return {"title": T("المواقع التي تستحق الانتباه", "Places that deserve attention"), "counts": c,
+            "line": (T(f"{total} موقعاً: {c['high']} عالية، {c['medium']} متوسطة، {c['low']} منخفضة.",
+                       f"{total} places: {c['high']} high, {c['medium']} medium, {c['low']} low.")
+                     + (T(f" يظهر هنا أول {TOP}، والقائمة الكاملة في tables/priority_sites.csv.",
+                          f" The first {TOP} are shown; the full list is in tables/priority_sites.csv.") if total > TOP else ""))
+            if total else T("لا توجد مساحات غمر جديدة.", "No new inundation."),
+            "head": ["#", T("الدرجة", "Level"), T("الكيلومتر", "km"), T("دونم", "Dunam"), T("السبب", "Reason"), T("الثقة", "Confidence"), T("الإحداثيات", "Coordinates")],
+            "rows": rows,
             "rules": rules_text(data["rules"]), "notes": data["notes"]}
 
 
 def rules_text(r: dict) -> list:
     h, m = r["high"], r["medium"]
-    return [f"عالية إذا تحقق واحد: منشأة من طبقات المديرية ضمن {r['asset_within_m']} م؛ مساحة {h['area_dunam']} دونم فأكثر؛ "
-            f"زراعة أو أشجار مغمورة {h['farm_dunam']} دونم فأكثر؛ أبنية ضمن {h['builtup_within_m']} م ومساحة "
-            f"{h['builtup_min_area_dunam']} دونم فأكثر.",
-            f"متوسطة إذا تحقق واحد: مساحة {m['area_dunam']} دونم فأكثر؛ زراعة أو أشجار {m['farm_dunam']} دونم فأكثر؛ أبنية ضمن "
-            f"{m['builtup_within_m']} م؛ بقاء الماء تاريخين فأكثر ومساحة {m['persist_min_area_dunam']} دونم فأكثر.",
-            "منخفضة: ما عدا ذلك."]
+    return [T(f"عالية إذا تحقق واحد: منشأة من طبقات المديرية ضمن {r['asset_within_m']} م؛ مساحة {h['area_dunam']} دونم فأكثر؛ "
+              f"زراعة أو أشجار مغمورة {h['farm_dunam']} دونم فأكثر؛ أبنية ضمن {h['builtup_within_m']} م ومساحة "
+              f"{h['builtup_min_area_dunam']} دونم فأكثر.",
+              f"High if any one holds: a structure from the Directorate's layers within {r['asset_within_m']} m; area {h['area_dunam']} dunam or more; "
+              f"{h['farm_dunam']} dunam or more of crops or trees under water; buildings within {h['builtup_within_m']} m with an area of "
+              f"{h['builtup_min_area_dunam']} dunam or more."),
+            T(f"متوسطة إذا تحقق واحد: مساحة {m['area_dunam']} دونم فأكثر؛ زراعة أو أشجار {m['farm_dunam']} دونم فأكثر؛ أبنية ضمن "
+              f"{m['builtup_within_m']} م؛ بقاء الماء تاريخين فأكثر ومساحة {m['persist_min_area_dunam']} دونم فأكثر.",
+              f"Medium if any one holds: area {m['area_dunam']} dunam or more; crops or trees {m['farm_dunam']} dunam or more; buildings within "
+              f"{m['builtup_within_m']} m; water on two dates or more with an area of {m['persist_min_area_dunam']} dunam or more."),
+            T("منخفضة: ما عدا ذلك.", "Low: everything else.")]
 
 
 def run(req: dict) -> dict:

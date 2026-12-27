@@ -9,9 +9,12 @@ from __future__ import annotations
 import base64
 from pathlib import Path
 
+from .lang import english
+
 SLATE, TEAL, INK, MUTED, LINE, PAGE = "#37474F", "#00796B", "#1c2529", "#607078", "#dde3e6", "#f3f5f6"
 FOLDER = Path(__file__).resolve().parent / "web" / "brand"
 LOGOS = (("logo-gizdz.png", "GIZ"), ("logo-anbar.png", "محافظة الأنبار"), ("logo-dwr.png", "مديرية الموارد المائية في الأنبار"))
+ALT_EN = {"محافظة الأنبار": "Anbar Governorate", "مديرية الموارد المائية في الأنبار": "Directorate of Water Resources in Anbar"}
 
 
 def logo_files() -> list:
@@ -33,5 +36,6 @@ def font_css() -> str:
 
 
 def logos_html() -> str:
-    images = "".join(f'<img src="{_data(path, "image/png")}" alt="{alt}">' for path, alt in logo_files())
+    images = "".join(f'<img src="{_data(path, "image/png")}" alt="{ALT_EN.get(alt, alt) if english() else alt}">'
+                     for path, alt in logo_files())
     return f'<div class="logos">{images}</div>' if images else ""

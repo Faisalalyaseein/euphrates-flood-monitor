@@ -68,6 +68,7 @@ HELP_AR = """<div dir="rtl" align="right">
 <p>2. <b>أسبوع الغمر</b> ونوع الصور: بصرية، أو رادار للأيام الغائمة.</p>
 <p>3. <b>شغّل التحليل</b>. المقارنة مع مرجع آب المخزّن.</p>
 <p><b>المزيد:</b> المقارنة مع تاريخ تختاره (اضغط «افحص الصور» أولاً)، والتصريف، وطبقات المديرية، ومجلد الحفظ، وكاش الصور.</p>
+<p>التقرير والداشبورد يُفتحان بلغة الشاشة؛ موقف المدير وملف الفرق والخرائط المطبوعة عربية.</p>
 <h3>بعد التشغيل (تبويب النتائج)</h3>
 <p><b>راجع النتيجة</b> أولاً واحذف البقع الغلط، ثم اعتمدها. بعدها التقرير. موقف المدير وملف الفرق والخرائط تحت «المزيد».</p>
 <p>النتيجة تقدير من صور الأقمار، غير متحقق ميدانياً.</p>
@@ -81,7 +82,7 @@ HELP_EN = """<div dir="ltr">
 <p><b>More:</b> compare with a date you choose (press "Check images" first), discharge, your own layers, the folder and the image cache.</p>
 <h3>After the run (Results tab)</h3>
 <p><b>Review the result</b> first, remove wrong patches and approve. Then the report. The manager brief, field file and maps are under "More".</p>
-<p>The report, dashboard and printed maps are in Arabic.</p>
+<p>The report and dashboard open in the language of these screens. The manager brief, field file and printed maps are in Arabic.</p>
 <p>The result is an estimate from satellite images, not field-verified.</p>
 </div>"""
 
@@ -357,7 +358,7 @@ class InundationPanel(QDockWidget):
         self.b_confirm.setVisible(False)              # only a radar result has something to confirm
         r.addWidget(self.b_confirm)
         r.addWidget(_head(T("التقرير", "Report")))
-        self.b_pdf = button(T("التقرير PDF", "PDF report (Arabic)"), lambda: self._open(self.results.get(F.O_PDF)))
+        self.b_pdf = button(T("التقرير PDF", "PDF report"), self._open_report)
         r.addWidget(self.b_pdf)
 
         self.b_more_results, more = _foldable()
@@ -370,7 +371,7 @@ class InundationPanel(QDockWidget):
         m.addWidget(self.b_brief)
         m.addWidget(self.b_kml)
         m.addWidget(_head(T("الخرائط والملفات", "Maps and files")))
-        self.b_dash = button(T("الداشبورد", "Dashboard (Arabic)"), lambda: self._open(self._dashboard()))
+        self.b_dash = button(T("الداشبورد", "Dashboard"), self._open_dashboard)
         self.b_map = button(T("طباعة خريطة A3 / A4", "Print an A3 / A4 map"), self._print_map)
         m.addWidget(self.b_dash)
         m.addWidget(self.b_map)
@@ -805,6 +806,7 @@ class InundationPanel(QDockWidget):
         def day(d):
             return QDateTime(d, QTime(0, 0))
         p = {F.E0: day(self.d0.date()), F.E1: day(self.d1.date()), F.OUT: self.folder.text().strip() or default_output_dir(),
+             "OPEN_PDF": language() != "en",              # in English the panel opens the English report itself
              F.SENSOR: 1 if self.radar() else 0}
         if self.q_release.value() or self.q_syria.value():
             if self.q_release.value():
@@ -951,6 +953,8 @@ class InundationPanel(QDockWidget):
         self._radar_result = self._params.get(F.SENSOR) == 1
         self.tabs.setCurrentIndex(1)                     # to the outputs
         self._show_result(results)
+        if language() == "en" and results.get(F.O_RUN):
+            self._english("pdf")                         # the run opened nothing: open the English report
 
     def _show_result(self, results):
         """The result tab of a finished run (also after a change of language)."""
@@ -1022,7 +1026,64 @@ class InundationPanel(QDockWidget):
             self.proc = None
             self._rank_done(T("تعذرت المقارنة: ", "The comparison failed: ") + str(e))
 
-    def _start_after_run(self, req_file, message):
+    # ------------------------------------------------------------ report and dashboard
+    def _open_report(self):
+        if language() == "en":
+            self._english("pdf")
+        else:
+            self._open(self.results.get(F.O_PDF))
+
+    def _open_dashboard(self):
+        if language() == "en":
+            self._english("dashboard")
+        else:
+            self._open(self._dashboard())
+
+    def _english(self, wanted):
+        """Write the English copy of the current result (nothing is downloaded), then open the report or the dashboard."""
+        run_dir = self.results.get(F.O_RUN)
+        if not run_dir or self.proc is not None or self.task is not None:
+            return
+        try:
+            req_file = Path(tempfile.mkdtemp(prefix="efm_english_")) / "english.json"
+            req_file.write_text(json.dumps({"english": str(run_dir)}, ensure_ascii=False), encoding="utf-8")
+            self._wanted = wanted
+            self._start_after_run(req_file, T("يجهّز النسخة الإنكليزية…", "Preparing the English report and dashboard…"), self._english_ready)
+        except Exception as e:
+            self.proc = None
+            self._rank_done(T("تعذر تجهيز النسخة الإنكليزية: ", "The English copy could not be made: ") + str(e))
+
+    def _english_ready(self, *_):
+        out = (getattr(self, "_output", b"") + bytes(self.proc.readAllStandardOutput())).decode("utf-8", "replace")
+        err = bytes(self.proc.readAllStandardError()).decode("utf-8", "replace")
+        self.proc = None
+        msg = None
+        for line in out.splitlines():
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if m.get("type") in ("result", "error"):
+                msg = m
+        if msg is None or msg["type"] == "error":
+            self._rank_done(T("لم يكتمل.\n", "It did not finish.\n") + (msg["message"] if msg else err[-300:]))
+            return
+        try:
+            from . import report_layout
+            made = report_layout.export_english(QgsProject.instance(), Path(msg["run_dir"]), msg)
+        except Exception as e:
+            self._rank_done(T("تعذر إخراج PDF: ", "The PDF could not be made: ") + str(e))
+            return
+        if self._wanted == "dashboard":
+            self._rank_done(T("فُتح الداشبورد الإنكليزي.", "The English dashboard is open."))
+            self._open(msg["dashboard"])
+        elif made["pdf"]:
+            self._rank_done(T("فُتح التقرير الإنكليزي.", "The English report is open."))
+            self._open(made["pdf"])
+        else:
+            self._rank_done(T("لم يُحدَّث ملف PDF. أغلقه إن كان مفتوحاً ثم أعد المحاولة.", "The PDF was not updated. Close it if it is open and try again."))
+
+    def _start_after_run(self, req_file, message, done=None):
         root = engine_root()
         env = QProcessEnvironment()
         for k, val in subprocess_env(root).items():
@@ -1032,7 +1093,7 @@ class InundationPanel(QDockWidget):
         self.proc.setWorkingDirectory(str(root))
         self._output = b""
         self.proc.readyReadStandardOutput.connect(self._progress_line)
-        self.proc.finished.connect(self._ranked)
+        self.proc.finished.connect(done or self._ranked)
         self.proc.errorOccurred.connect(self._rank_failed_to_start)
         self.b_priority.setEnabled(False)
         self.b_confirm.setEnabled(False)

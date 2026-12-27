@@ -58,7 +58,7 @@ xml = f"""<?xml version="1.0" encoding="UTF-8"?>
 <plugins>
   <pyqgis_plugin name="Euphrates Inundation Monitor" version="{ver}">
     <description><![CDATA[{about}]]></description>
-    <about><![CDATA[Sentinel-2 or Sentinel-1 radar, review of the result, priority places, Arabic PDF report, dashboard, printable maps. Everything the tool needs is inside the plugin. Estimates from satellite images, not field-verified.]]></about>
+    <about><![CDATA[Sentinel-2 or Sentinel-1 radar, review of the result, priority places, PDF report and dashboard in Arabic or English, printable maps. Everything the tool needs is inside the plugin. Estimates from satellite images, not field-verified.]]></about>
     <version>{ver}</version>
     <qgis_minimum_version>3.34</qgis_minimum_version>
     <homepage>{REPO}</homepage>

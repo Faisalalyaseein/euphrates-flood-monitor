@@ -185,7 +185,7 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
         A(QgsProcessingParameterBoolean(self.TRUECOLOR, self.tr("Export true-colour imagery (larger output)"), defaultValue=True), "تصدير صورة الألوان الطبيعية (حجم أكبر)", "", advanced=True)
         A(QgsProcessingParameterBoolean(self.MAKEPDF, self.tr("Create the Arabic PDF report and layout template"), defaultValue=True),
           "إنشاء تقرير PDF عربي وقالب التقرير", "يُضاف القالب إلى مدير التخطيطات في مشروعك لتعدّله وتصدّره من جديد.", advanced=True)
-        A(QgsProcessingParameterBoolean(self.OPENPDF, self.tr("Open the Arabic PDF report when finished"), defaultValue=True),
+        A(QgsProcessingParameterBoolean(self.OPENPDF, self.tr("Open the Arabic PDF report when finished (the panel makes the English one)"), defaultValue=True),
           "افتح تقرير PDF العربي عند الانتهاء", "يُفتح التقرير مباشرة ببرنامج قراءة PDF لديك.", advanced=True)
         A(QgsProcessingParameterBoolean(self.LOAD, self.tr("Add results to the current project"), defaultValue=True), "إضافة النتائج إلى المشروع الحالي", "", advanced=True)
         A(QgsProcessingParameterBoolean(self.SAVEPROJ, self.tr("Also save a QGIS project (.qgz) in the results folder"), defaultValue=True), "حفظ مشروع QGIS مع النتائج", "", advanced=True)

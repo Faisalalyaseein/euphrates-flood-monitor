@@ -17,7 +17,7 @@ It measures **water extent only** (not depth or flow). The numbers are an estima
 
 **Everything is inside one plugin zip** (the analysis engine, the river line, the stored August water of the whole Iraqi river). There is nothing else to download or run.
 
-1. Download **`euphrates_flood_monitor-5.5.0.zip`** from the **[Releases](../../releases/latest)** page. Do not unzip it.
+1. Download **`euphrates_flood_monitor-5.6.0.zip`** from the **[Releases](../../releases/latest)** page. Do not unzip it.
 2. In QGIS: *Plugins > Manage and Install Plugins > **Install from ZIP***, choose the file, press **Install Plugin**.
 3. The tool is now in the **Plugins > Euphrates Inundation Monitor** menu (and in the Processing Toolbox under *Inundation monitoring*).
 
@@ -30,7 +30,7 @@ The plugin uses the Python packages that come with QGIS (numpy, scipy, pandas, g
 
 ## Use (every time)
 
-1. Press the tool's icon in the toolbar (or *Plugins > Euphrates Inundation Monitor*): a panel opens on the side. The button at its top switches the screens between Arabic and English (reports and maps are in Arabic).
+1. Press the tool's icon in the toolbar (or *Plugins > Euphrates Inundation Monitor*): a panel opens on the side. The button at its top switches between Arabic and English: the screens, the PDF report and the dashboard. The manager brief, field file and printed maps are in Arabic.
 2. **Area:** two points near the river (they move onto the river line by themselves), or a rectangle drawn over it.
 3. **Inundation week** (at most 31 days) and the images: Sentinel-2 (optical, blocked by clouds) or Sentinel-1 (radar, sees through clouds).
 4. Press **Run**. The result tab shows the area and opens the report, the review table, the dashboard, the maps and the brief. Other choices are under **More**.
@@ -85,11 +85,11 @@ The engine talks to the Planetary Computer with the Python standard library only
 صور بصرية (Sentinel-2) أو رادار (Sentinel-1) للأيام الغائمة. تحصل على تقرير عربي PDF، وداشبورد، وموقف للمدير بصفحة واحدة، وملف KML للفرق الميدانية، وخرائط A3 وA4.
 
 **التثبيت (دقيقتان، مرة واحدة):** كل شي داخل ملف واحد.
-1. من صفحة **Releases** نزّل `euphrates_flood_monitor-5.5.0.zip` (لا تفكّه).
+1. من صفحة **Releases** نزّل `euphrates_flood_monitor-5.6.0.zip` (لا تفكّه).
 2. من QGIS: Plugins ثم Manage and Install Plugins ثم **Install from ZIP**، اختر الملف ثم Install Plugin.
 3. أعد تشغيل QGIS إذا كانت نسخة قديمة مثبّتة.
 
-**الاستخدام:** افتح لوحة الأداة (زر English / العربية بأعلاها يغيّر لغة الشاشات؛ التقارير والخرائط عربية)، اختر نقطتين على النهر أو مستطيلاً فوقه، حدّد أسبوع الغمر ونوع الصور، ثم «شغّل التحليل».
+**الاستخدام:** افتح لوحة الأداة (زر English / العربية بأعلاها يغيّر لغة الشاشات والتقرير والداشبورد؛ موقف المدير والخرائط المطبوعة عربية)، اختر نقطتين على النهر أو مستطيلاً فوقه، حدّد أسبوع الغمر ونوع الصور، ثم «شغّل التحليل».
 راجع النتيجة واحذف البقع الخاطئة قبل إرسال أي تقرير.
 
 **تنبيه:** النتائج تقدير من صور القمر الصناعي ولم يُتحقق منها ميدانياً. الرادار قد يقرأ الأرض الملساء ماءً. الأداة تقيس مساحة المياه السطحية فقط، لا العمق ولا التصريف.

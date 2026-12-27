@@ -1,4 +1,4 @@
-"""One-page Arabic dashboard of a finished run: report/dashboard.html.
+"""One-page dashboard of a finished run: report/dashboard.html (Arabic), report/dashboard_en.html (English).
 
 Built only from files already in the run folder (report/summary.json, tables/*.csv, config.json and, if there is one,
 review/review.json). Nothing is searched or downloaded, and the page needs no internet to open. The page itself needs the
@@ -13,9 +13,10 @@ import json
 import sys
 from pathlib import Path
 
-from . import theme
+from . import lang, theme
+from .lang import T, english
 
-NAME = "dashboard.html"
+NAME, NAME_EN = "dashboard.html", "dashboard_en.html"
 MAX_RUNS = 12
 
 
@@ -76,7 +77,7 @@ def _image(path: Path) -> str:
         data = base64.b64encode(path.read_bytes()).decode("ascii")
     except OSError:
         return ""
-    return f'<img alt="خريطة الغمر" src="data:image/png;base64,{data}">'
+    return f'<img alt="{T("خريطة الغمر", "Inundation map")}" src="data:image/png;base64,{data}">'
 
 
 def run_facts(run_dir: Path) -> dict | None:
@@ -94,7 +95,7 @@ def run_facts(run_dir: Path) -> dict | None:
 
 
 def _satellite(sensor: str) -> str:
-    return "رادار " + _ltr("Sentinel-1") if sensor == "s1" else "بصري " + _ltr("Sentinel-2")
+    return T("رادار ", "Radar ") + _ltr("Sentinel-1") if sensor == "s1" else T("بصري ", "Optical ") + _ltr("Sentinel-2")
 
 
 def _runs_table(run_dir: Path) -> str:
@@ -109,12 +110,14 @@ def _runs_table(run_dir: Path) -> str:
     for f in facts:
         here = ' class="here"' if f["folder"] == run_dir.name else ""
         stretch = "-" if f["from_km"] is None else _ltr(f"{f['from_km']:g} - {f['to_km']:g}")
-        body.append(f"<tr{here}><td>{_ltr(f['event'][0])} إلى {_ltr(f['event'][1])}</td><td>{_satellite(f['sensor'])}</td>"
+        body.append(f"<tr{here}><td>{_ltr(f['event'][0])} {T('إلى', 'to')} {_ltr(f['event'][1])}</td><td>{_satellite(f['sensor'])}</td>"
                     f"<td>{stretch}</td><td>{_ltr(_km(f['new_km2']))}</td><td>{_ltr(_km(f['approved_km2']))}</td></tr>")
-    return ('<section class="c5"><h2>تشغيلات سابقة بنفس المجلد</h2><table><thead><tr><th>فترة الغمر</th><th>القمر</th>'
-            '<th>من كم إلى كم</th><th>غمر جديد (كم²)</th><th>المعتمد (كم²)</th></tr></thead><tbody>' + "".join(body) +
-            '</tbody></table><p class="muted">لا تقارن إلا تشغيلين على المقطع نفسه. الكيلومتر يُحسب من بداية المقطع أو من '
-            'سد حديثة حسب طريقة التحديد.</p></section>')
+    head = (T("فترة الغمر", "Inundation period"), T("القمر", "Satellite"), T("من كم إلى كم", "From km to km"),
+            T("غمر جديد (كم²)", "New inundation (km²)"), T("المعتمد (كم²)", "Approved (km²)"))
+    note = T("لا تقارن إلا تشغيلين على المقطع نفسه. الكيلومتر يُحسب من بداية المقطع أو من سد حديثة حسب طريقة التحديد.",
+             "Compare only runs of the same stretch. The km is counted from the start of the stretch or from Haditha dam, depending on how it was chosen.")
+    return (f'<section class="c5"><h2>{T("تشغيلات سابقة بنفس المجلد", "Earlier runs in the same folder")}</h2><table><thead><tr>'
+            + "".join(f"<th>{h}</th>" for h in head) + '</tr></thead><tbody>' + "".join(body) + f'</tbody></table><p class="muted">{note}</p></section>')
 
 
 CSS = theme.font_css() + """
@@ -164,7 +167,14 @@ header,.tile,.warn,.track,.track i,.legend i,th,tr.here td{-webkit-print-color-a
 """
 
 
-SHAPE = {"high": ("#b91c1c", "■", "عالية"), "medium": ("#d97706", "◆", "متوسطة"), "low": ("#64748b", "●", "منخفضة")}
+def _css() -> str:
+    if not english():
+        return CSS
+    return (CSS.replace("float:left", "float:right").replace("text-align:right", "text-align:left")
+            .replace(".bar span{min-width:56px;text-align:left}", ".bar span{min-width:56px;text-align:right}"))
+
+
+SHAPE = {"high": ("#b91c1c", "■", "عالية", "High"), "medium": ("#d97706", "◆", "متوسطة", "Medium"), "low": ("#64748b", "●", "منخفضة", "Low")}
 TOP_SITES = 15
 
 
@@ -206,8 +216,8 @@ def _sketch(data: dict) -> str:
         out.append(f'<line x1="{x:.1f}" y1="{y:.1f}" x2="{mx:.1f}" y2="{my:.1f}" stroke="#334155" stroke-width="1"/>'
                    f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="#334155"/>{shape} fill="{colour}" stroke="#fff" stroke-width="1.5"/>'
                    f'<text x="{mx:.1f}" y="{my + 4:.1f}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">{s["rank"]}</text>')
-    return (f'<svg viewBox="0 0 {w:.0f} {h:.0f}" direction="ltr" role="img" aria-label="مواقع الغمر على النهر" '
-            f'style="width:100%;height:auto">{"".join(out)}</svg><p class="muted">الشمال إلى الأعلى. الأرقام هي ترتيب الجدول.</p>')
+    return (f'<svg viewBox="0 0 {w:.0f} {h:.0f}" direction="ltr" role="img" aria-label="{T("مواقع الغمر على النهر", "Inundated places along the river")}" '
+            f'style="width:100%;height:auto">{"".join(out)}</svg><p class="muted">{T("الشمال إلى الأعلى. الأرقام هي ترتيب الجدول.", "North is up. The numbers are the order in the table.")}</p>')
 
 
 def _priority_data(run_dir: Path, review: dict) -> dict:
@@ -237,22 +247,25 @@ def _brief(run_dir: Path) -> dict:
 def priority_section(data: dict, live: bool = False) -> str:
     if not data:
         return ""
-    mark = lambda lv: f'<span class="lv" style="color:{SHAPE[lv][0]}">{SHAPE[lv][1]} {SHAPE[lv][2]}</span>'
+    mark = lambda lv: f'<span class="lv" style="color:{SHAPE[lv][0]}">{SHAPE[lv][1]} {T(SHAPE[lv][2], SHAPE[lv][3])}</span>'
+    sep = T("، ", ", ")
     counts = " ".join(f'<span class="chip">{mark(lv)}: {data["counts"][lv]}</span>' for lv in SHAPE)
     body = []
     for s in data["sites"][:TOP_SITES]:
         km, area, at = f"{s['km']:.1f}", f"{s['area_dunam']:.1f}", f"{s['lat']:.5f}, {s['lon']:.5f}"
         body.append(f'<tr><td>{s["rank"]}</td><td>{mark(s["level"])}</td><td>{_ltr(km)}</td><td>{_ltr(area)}</td>'
-                    f'<td>{_e("، ".join(s["reasons"]))}</td><td>{_e(s["confidence"])}'
-                    f'<div class="muted">{_e("، ".join(s["confidence_reasons"]))}</div></td><td>{_ltr(at)}</td>'
-                    + (f'<td><button type="button" onclick="efmGo({s["rank"]})">على الخريطة</button></td>' if live else "") + "</tr>")
+                    f'<td>{_e(sep.join(s["reasons"]))}</td><td>{_e(s["confidence"])}'
+                    f'<div class="muted">{_e(sep.join(s["confidence_reasons"]))}</div></td><td>{_ltr(at)}</td>'
+                    + (f'<td><button type="button" onclick="efmGo({s["rank"]})">{T("على الخريطة", "Show on map")}</button></td>' if live else "") + "</tr>")
     rows = "".join(body)
-    table = ('<table><thead><tr><th>#</th><th>الدرجة</th><th>الكيلومتر</th><th>دونم</th><th>السبب</th><th>الثقة</th>'
-             f'<th>الإحداثيات</th>{"<th></th>" if live else ""}</tr></thead><tbody>{rows}</tbody></table>') if rows else '<p>لا توجد مساحات غمر جديدة.</p>'
-    more = (f'<p class="muted">يظهر أول {TOP_SITES} من {len(data["sites"])}. القائمة الكاملة في {_ltr("tables/priority_sites.csv")}.</p>'
-            if len(data["sites"]) > TOP_SITES else "")
+    head = ("#", T("الدرجة", "Level"), T("الكيلومتر", "km"), T("دونم", "Dunam"), T("السبب", "Reason"), T("الثقة", "Confidence"), T("الإحداثيات", "Coordinates"))
+    table = ('<table><thead><tr>' + "".join(f"<th>{h}</th>" for h in head) + f'{"<th></th>" if live else ""}</tr></thead><tbody>{rows}</tbody></table>'
+             ) if rows else f'<p>{T("لا توجد مساحات غمر جديدة.", "No new inundation.")}</p>'
+    total = len(data["sites"])
+    more = (f'<p class="muted">{T(f"يظهر أول {TOP_SITES} من {total}. القائمة الكاملة في", f"The first {TOP_SITES} of {total} are shown. The full list is in")} {_ltr("tables/priority_sites.csv")}.</p>'
+            if total > TOP_SITES else "")
     rules = "".join(f"<li>{_e(n)}</li>" for n in data.get("notes") or [])
-    return (f'<section class="c6"><h2>المواقع التي تستحق الانتباه</h2><p>{counts}</p>{"" if live else _sketch(data)}{table}{more}'
+    return (f'<section class="c6"><h2>{T("المواقع التي تستحق الانتباه", "Places that deserve attention")}</h2><p>{counts}</p>{"" if live else _sketch(data)}{table}{more}'
             f'<ul class="muted">{rules}</ul></section>')
 
 
@@ -263,9 +276,13 @@ def _radar_note(run_dir: Path, cfg: dict) -> str:
     return f"<p><b>{_e(confirm.sentence(confirm.load(run_dir)))}</b></p>"
 
 
-def build(run_dir) -> Path:
-    run_dir = Path(run_dir)
-    s = _json(run_dir / "report" / "summary.json")
+def build(run_dir, language: str = "ar") -> Path:
+    with lang.use(language):
+        return _build(Path(run_dir))
+
+
+def _build(run_dir: Path) -> Path:
+    s = _json(run_dir / "report" / ("summary_en.json" if english() else "summary.json"))
     cfg = _json(run_dir / "config.json")
     sections = _rows(run_dir / "tables" / "section_statistics.csv")
     total = next((r for r in sections if r.get("segment_id") == "CORRIDOR"), None)
@@ -280,16 +297,19 @@ def build(run_dir) -> Path:
     tiles = []
     if review.get("approved_m2") is not None:
         a = review["approved_m2"] / 1e6
-        tiles.append((f"{_km(a)} كم²", f"المعتمد بعد المراجعة ({_e(review.get('reviewer', '-'))})"))
-        tiles.append((_km(new) + " كم²", "النتيجة الآلية قبل المراجعة"))
-        tiles.append((f"{a * 400:,.0f}", "المعتمد بالدونم"))
+        km2 = T(" كم²", " km²")
+        who = _e(review.get('reviewer', '-'))
+        tiles.append((_km(a) + km2, T(f"المعتمد بعد المراجعة ({who})", f"Approved after review ({who})")))
+        tiles.append((_km(new) + km2, T("النتيجة الآلية قبل المراجعة", "Automatic result, before review")))
+        tiles.append((f"{a * 400:,.0f}", T("المعتمد بالدونم", "Approved, in dunam")))
     else:
-        tiles.append((_km(new) + " كم²", "المساحة المغمورة حديثاً (آلي، بلا مراجعة)"))
-        tiles.append(("-" if new is None else f"{new * 400:,.0f}", "بالدونم"))
-    tiles.append(("-" if seen is None else f"{seen:.1f}٪", "نسبة الرصد الواضح"))
+        tiles.append((_km(new) + T(" كم²", " km²"), T("المساحة المغمورة حديثاً (آلي، بلا مراجعة)", "Newly inundated area (automatic, not reviewed)")))
+        tiles.append(("-" if new is None else f"{new * 400:,.0f}", T("بالدونم", "In dunam")))
+    tiles.append(("-" if seen is None else f"{seen:.1f}" + T("٪", "%"), T("نسبة الرصد الواضح", "Clearly observed")))
     missed = [r for r in sections if r.get("status") != "ok"]
     if missed:
-        tiles.append((f"{sum(_num(r.get('actual_length_km')) or 0 for r in missed):.0f} كم", "لم تُرصد وهي خارج الحساب"))
+        gap_km = f"{sum(_num(r.get('actual_length_km')) or 0 for r in missed):.0f}"
+        tiles.append((T(f"{gap_km} كم", f"{gap_km} km"), T("لم تُرصد وهي خارج الحساب", "Not observed, not counted")))
     tiles_html = "".join(f'<div class="tile"><b>{v}</b><span>{c}</span></div>' for v, c in tiles)
 
     # ---- along the river
@@ -300,10 +320,10 @@ def build(run_dir) -> Path:
         a, b = _num(r.get("start_chainage_km")), _num(r.get("end_chainage_km"))
         name = _ltr(r.get("segment_id", "")) if a is None else _ltr(f"{a:g} - {b:g}")
         cov = _pick(r, "valid_coverage_pct_filled", "valid_coverage_pct")
-        cell = _bar(v, top) if r.get("status") == "ok" else '<span class="missed">لم يُرصد</span>'
+        cell = _bar(v, top) if r.get("status") == "ok" else f'<span class="missed">{T("لم يُرصد", "Not observed")}</span>'
         body.append(f"<tr><td>{name}</td><td>{cell}</td><td>{'-' if cov is None or r.get('status') != 'ok' else _ltr(f'{cov:.0f}%')}</td></tr>")
-    along = ('<section class="c3"><h2>على طول النهر (كل قطاع)</h2><table><thead><tr><th>الكيلومتر</th><th>غمر جديد (كم²)</th>'
-             '<th>الرصد</th></tr></thead><tbody>' + "".join(body) + "</tbody></table></section>")
+    along = (f'<section class="c3"><h2>{T("على طول النهر (كل قطاع)", "Along the river (each section)")}</h2><table><thead><tr><th>{T("الكيلومتر", "km")}</th>'
+             f'<th>{T("غمر جديد (كم²)", "New inundation (km²)")}</th><th>{T("الرصد", "Observed")}</th></tr></thead><tbody>' + "".join(body) + "</tbody></table></section>")
 
     # ---- by date (the report's own table; the last row is the merged result)
     head = s.get("date_table_head") or []
@@ -312,7 +332,7 @@ def build(run_dir) -> Path:
     top_d = max([v for v in vals if v is not None] or [0])
     drows = "".join("<tr>" + f"<td>{_e(r[0])}</td><td>{_bar(v, top_d)}</td>" + "".join(f"<td>{_ltr(c)}</td>" for c in r[2:]) + "</tr>"
                     for r, v in zip(dates, vals))
-    by_date = ("" if not dates else '<section class="c2"><h2>حسب التاريخ</h2><table><thead><tr>' +
+    by_date = ("" if not dates else f'<section class="c2"><h2>{T("حسب التاريخ", "By date")}</h2><table><thead><tr>' +
                "".join(f"<th>{_e(h)}</th>" for h in head) + f"</tr></thead><tbody>{drows}</tbody></table></section>")
 
     # ---- the map (the reviewed picture when the result was approved)
@@ -320,45 +340,51 @@ def build(run_dir) -> Path:
     picture = _image(approved_map if review and approved_map.exists() else run_dir / "report" / "map_flood.png")
     legend = "".join(f'<span><i style="background:{_e(c)}"></i>{_e(t)}</span>' for t, c in s.get("legend") or [])
     places = _priority_data(run_dir, review)
+    if english() and places:
+        from . import priority
+        places = priority.translated(places, cfg.get("sensor") == "s1")
     live = _web_map(run_dir, cfg, places, review)
     still = "c1 paper" if live else "c1"                  # with the live map on screen, the still one is for printing
-    map_html = f'<section class="{still}"><h2>الخريطة</h2>{picture}<div class="legend">{legend}</div></section>' if picture else ""
+    map_html = f'<section class="{still}"><h2>{T("الخريطة", "Map")}</h2>{picture}<div class="legend">{legend}</div></section>' if picture else ""
 
     # ---- the facts of the run, the discharge figures the user typed among them
     facts = "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in s.get("meta") or [])
-    facts_html = f'<section class="c4"><h2>معلومات التشغيل</h2><dl>{facts}</dl></section>'
+    facts_html = f'<section class="c4"><h2>{T("معلومات التشغيل", "Run information")}</h2><dl>{facts}</dl></section>'
 
     notes = "".join(f"<li>{_e(n)}</li>" for n in s.get("notes") or [])
     # relative links, so the run folder can be moved; the PDF itself is written by QGIS after the engine finishes
-    links = ['<a class="btn" href="تقرير_الغمر.pdf">التقرير PDF</a>']
+    links = [f'<a class="btn" href="{T("تقرير_الغمر.pdf", "Inundation_report_EN.pdf")}">{T("التقرير PDF", "PDF report")}</a>']
     if review:
-        links.insert(0, '<a class="btn" href="../review/تقرير_الغمر_المعتمد.pdf">التقرير المعتمد PDF</a>')
+        links.insert(0, f'<a class="btn" href="../review/{T("تقرير_الغمر_المعتمد.pdf", "Inundation_report_approved_EN.pdf")}">{T("التقرير المعتمد PDF", "Approved PDF report")}</a>')
     warn = f'<div class="warn">{_e(s["warning"])}</div>' if s.get("warning") else ""
-    made = _brief(run_dir)
+    if english():                                  # the manager's page and the field file stay Arabic: link to what is there
+        made = {key: name for key, name in (("kml", "مواقع_الغمر.kml"), ("brief", "موقف_المدير.html")) if (run_dir / "report" / name).exists()}
+    else:
+        made = _brief(run_dir)
     if "kml" in made:
-        links.append(f'<a class="btn" href="{made["kml"]}" download>ملف الفرق (KML)</a>')
+        links.append(f'<a class="btn" href="{made["kml"]}" download>{T("ملف الفرق (KML)", "Field file (KML)")}</a>')
     if "brief" in made:
-        links.insert(0, f'<a class="btn" href="{made["brief"]}">موقف المدير</a>')
+        links.insert(0, f'<a class="btn" href="{made["brief"]}">{T("موقف المدير", "Manager brief (Arabic)")}</a>')
 
     page = f"""<!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="{'en' if english() else 'ar'}" dir="{'ltr' if english() else 'rtl'}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{_e(s.get('title', 'داشبورد الغمر'))}</title><style>{CSS}</style></head>
+<title>{_e(s.get('title', T('داشبورد الغمر', 'Inundation dashboard')))}</title><style>{_css()}</style></head>
 <body>
 <header>{theme.logos_html()}<h1>{_e(s.get('title', ''))}</h1><p>{_e(s.get('subtitle', ''))}</p>
-<p>{_satellite(cfg.get('sensor', 's2'))} · تقدير من صور الأقمار، غير متحقق ميدانياً</p>{_radar_note(run_dir, cfg)}</header>
+<p>{_satellite(cfg.get('sensor', 's2'))} · {T("تقدير من صور الأقمار، غير متحقق ميدانياً", "Estimated from satellite images, not field-verified")}</p>{_radar_note(run_dir, cfg)}</header>
 <main>
-<div class="actions">{''.join(links)}<button onclick="window.print()">اطبع الصفحة</button></div>
+<div class="actions">{''.join(links)}<button onclick="window.print()">{T("اطبع الصفحة", "Print this page")}</button></div>
 {warn}
 <div class="tiles">{tiles_html}</div>
 {live}
 {priority_section(places, bool(live))}
 <div class="cols"><div>{map_html}</div><div>{facts_html}{by_date}{along}</div></div>
 {_runs_table(run_dir)}
-<section class="c5"><h2>ملاحظات</h2><ul>{notes}</ul></section>
+<section class="c5"><h2>{T("ملاحظات", "Notes")}</h2><ul>{notes}</ul></section>
 <footer>{_ltr(s.get('generated', ''))} · {_ltr('Euphrates Inundation Monitor ' + str(s.get('engine_version', '')))}</footer>
 </main>
 </body></html>"""
-    path = run_dir / "report" / NAME
+    path = run_dir / "report" / (NAME_EN if english() else NAME)
     path.write_text(page, encoding="utf-8")
     return path

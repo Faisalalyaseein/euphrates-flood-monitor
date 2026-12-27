@@ -55,7 +55,7 @@ def main(argv) -> int:
 
     req = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
     child = bool(os.environ.get("EFM_CHILD"))
-    analysis = not any(req.get(k) for k in ("review", "priority", "check", "preview"))
+    analysis = not any(req.get(k) for k in ("review", "priority", "check", "preview", "english"))
     if analysis and not child and os.environ.get("EFM_GUARD") != "0":
         # the work runs in a child, which is started again if a download hangs
         env = dict(os.environ)
@@ -71,6 +71,14 @@ def main(argv) -> int:
         from . import review
         try:
             _emit(**review.run(req))
+        except Exception as e:
+            _emit(type="error", message=str(e))
+            return 2
+        return 0
+    if req.get("english"):                             # the English copy of a finished run's report and dashboard
+        from . import english
+        try:
+            _emit(**english.run(req))
         except Exception as e:
             _emit(type="error", message=str(e))
             return 2

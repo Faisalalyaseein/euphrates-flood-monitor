@@ -18,6 +18,7 @@ import numpy as np
 from osgeo import gdal
 
 from . import pipeline as P, s2, water as W
+from .lang import T
 
 AFTER_DAYS = 14          # later pictures say more about what stayed than about what the radar saw
 DATES = 2                # the earliest clear dates of each section
@@ -43,16 +44,21 @@ def verdict(seen_pct: Optional[float], water_pct: Optional[float]) -> str:
 
 
 def sentence(data: Optional[dict]) -> str:
-    """One Arabic line for the pages and messages of a radar result."""
+    """One line for the pages and messages of a radar result."""
     if data is None:
-        return "نتيجة رادار لم تُقارن بعد بصورة بصرية. اضغط «أكّد بالبصري» بعد توفر صورة صافية."
+        return T("نتيجة رادار لم تُقارن بعد بصورة بصرية. اضغط «أكّد بالبصري» بعد توفر صورة صافية.",
+                 "Radar result not yet compared with an optical image. Use Confirm with optical once a clear image is available.")
     if not data.get("dates"):
-        return f"نتيجة رادار: لا صورة بصرية صافية بعد تاريخها حتى {data.get('checked', '')}. أعد التأكيد لاحقاً."
-    when = "، ".join(data["dates"])
+        return T(f"نتيجة رادار: لا صورة بصرية صافية بعد تاريخها حتى {data.get('checked', '')}. أعد التأكيد لاحقاً.",
+                 f"Radar result: no clear optical image after its date as of {data.get('checked', '')}. Confirm again later.")
+    when = T("، ", ", ").join(data["dates"])
     if data.get("seen_pct", 0) < SEEN_OK:
-        return f"نتيجة رادار: صور {when} لم تكشف إلا {data.get('seen_pct', 0):.0f}٪ من مساحتها، فلا تكفي للتأكيد."
-    return (f"قورنت نتيجة الرادار بالصور البصرية ({when}): ظهر منها {data['seen_pct']:.0f}٪ بلا غيوم، "
-            f"و{data['water_pct']:.0f}٪ من الظاهر ماء.")
+        return T(f"نتيجة رادار: صور {when} لم تكشف إلا {data.get('seen_pct', 0):.0f}٪ من مساحتها، فلا تكفي للتأكيد.",
+                 f"Radar result: the images of {when} show only {data.get('seen_pct', 0):.0f}% of its area, not enough to confirm it.")
+    return T(f"قورنت نتيجة الرادار بالصور البصرية ({when}): ظهر منها {data['seen_pct']:.0f}٪ بلا غيوم، "
+             f"و{data['water_pct']:.0f}٪ من الظاهر ماء.",
+             f"Radar compared with optical images ({when}): {data['seen_pct']:.0f}% of it seen without cloud, "
+             f"{data['water_pct']:.0f}% of that is water.")
 
 
 def needs_warning(data: Optional[dict]) -> bool:

@@ -153,10 +153,13 @@ class ReviewDock(QDockWidget):
         v.addWidget(self.b_approve)
         self.status = self._note()
         v.addWidget(self.status)
-        self.b_pdf = QPushButton(T("التقرير المعتمد PDF", "Approved PDF report (Arabic)"))
+        self.b_pdf = QPushButton(T("التقرير المعتمد PDF", "Approved PDF report"))
         self.b_pdf.clicked.connect(lambda: self._open(self.pdf))
         self.b_pdf.setEnabled(False)
         v.addWidget(self.b_pdf)
+        self.b_english = QPushButton(T("التقرير والداشبورد بالإنكليزي", "English report and dashboard"))
+        self.b_english.clicked.connect(self._make_english)
+        v.addWidget(self.b_english)
         self.b_folder = QPushButton(T("مجلد المراجعة", "Review folder"))
         self.b_folder.clicked.connect(lambda: self._open(self.run_dir / "review" if self.run_dir else None))
         v.addWidget(self.b_folder)
@@ -180,7 +183,7 @@ class ReviewDock(QDockWidget):
         return w
 
     def _enable(self, on):
-        for w in (self.b_pick, self.b_remove, self.b_restore, self.b_draw, self.b_approve, self.b_folder, self.b_map):
+        for w in (self.b_pick, self.b_remove, self.b_restore, self.b_draw, self.b_approve, self.b_folder, self.b_map, self.b_english):
             w.setEnabled(on)
 
     def _print_map(self):
@@ -495,6 +498,28 @@ class ReviewDock(QDockWidget):
             self._enable(self.layer_id is not None and QgsProject.instance().mapLayer(self.layer_id) is not None)
             return
         done(msg)
+
+    # ------------------------------------------------------------ English copy
+    def _make_english(self):
+        if self.proc is not None or not self.run_dir:
+            return
+        self._enable(False)
+        self.status.setText(T("يجهّز النسخة الإنكليزية…", "Preparing the English report and dashboard…"))
+        self._engine({"english": str(self.run_dir)}, self._english_ready)
+
+    def _english_ready(self, msg):
+        self._enable(True)
+        try:
+            from . import report_layout
+            made = report_layout.export_english(QgsProject.instance(), self.run_dir, msg)
+        except Exception as e:
+            self.status.setText(T("تعذر إخراج PDF: ", "The PDF could not be made: ") + str(e))
+            return
+        pdf = made["approved_pdf"] or made["pdf"]            # the approved one, once the result was approved
+        self.status.setText(T("جاهزة: التقرير والداشبورد بالإنكليزي.", "The English report and dashboard are ready.") if pdf else
+                            T("لم يُحدَّث ملف PDF. أغلقه إن كان مفتوحاً ثم أعد المحاولة.", "The PDF was not updated. Close it if it is open and try again."))
+        self._open(pdf)
+        self._open(msg["dashboard"])
 
     # ------------------------------------------------------------ misc
     @staticmethod

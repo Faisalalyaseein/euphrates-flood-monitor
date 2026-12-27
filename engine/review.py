@@ -22,6 +22,7 @@ from scipy import ndimage
 from shapely.ops import unary_union
 
 from . import __version__, report_ar, s2
+from .lang import T
 from . import water as W
 
 gdal.UseExceptions()
@@ -183,30 +184,40 @@ def numbers(g: gpd.GeoDataFrame, far_m: float = FAR_M) -> dict:
             "far_m": float(far_m), "far_kept_n": int((kept.dist_m > far_m).sum())}
 
 
+REASONS_EN = {"رمل أو أرض ملساء": "Sand or smooth ground", "ظل غيم أو تضاريس": "Cloud or terrain shadow", "بناية أو سقف": "Building or roof",
+              "حقل مسقي أو حوض": "Irrigated field or basin", "قناة أو بحيرة دائمة": "Canal or permanent lake", "سبب آخر": "Other reason"}
+
+
 def approved_summary(s: dict, n: dict, reviewer: str, when: str) -> dict:
     """The automatic report's summary with the approved numbers on top. The automatic ones stay visible."""
     f = report_ar._f
     km = {k: n[k] / 1e6 for k in ("auto_m2", "removed_m2", "added_m2", "approved_m2")}
     dunam = n["approved_m2"] / W.DUNAM_M2
     s = json.loads(json.dumps(s))
-    s["title"] = "تقرير المساحات المغمورة (معتمد بعد المراجعة)"
-    change = (f"المحذوف {f(km['removed_m2'], 3)} كم² (عدد البقع: {n['removed_n']})، "
-              f"المضاف {f(km['added_m2'], 3)} كم² (عدد المساحات: {n['added_n']})")
-    s["meta"] = s["meta"] + [["المراجعة", f"{reviewer}، {report_ar.L(when[:10])}: {change}"]]
-    s["kpis"] = [["المعتمد بعد المراجعة", f"{f(km['approved_m2'], 3)} كم²"], ["بالدونم", f"{dunam:,.0f}"],
-                 ["الآلي قبل المراجعة", f"{f(km['auto_m2'], 3)} كم²"], s["kpis"][3]]
-    s["read"] = [f"المساحة المعتمدة بعد المراجعة نحو {f(km['approved_m2'], 3)} كم² ({dunam:,.0f} دونماً). "
-                 f"النتيجة الآلية كانت {f(km['auto_m2'], 3)} كم²؛ {change}."] + s["read"][1:]
-    s["date_table"] = s["date_table"] + [["المعتمد بعد المراجعة", f(km["approved_m2"], 3), "-", "-"]]
-    s["chart_flag"] = " (النتيجة الآلية قبل المراجعة)"
+    s["title"] = T("تقرير المساحات المغمورة (معتمد بعد المراجعة)", "Inundated areas (approved after review)")
+    removed, added = f(km['removed_m2'], 3), f(km['added_m2'], 3)
+    change = T(f"المحذوف {removed} كم² (عدد البقع: {n['removed_n']})، المضاف {added} كم² (عدد المساحات: {n['added_n']})",
+               f"removed {removed} km² ({n['removed_n']} patches), added {added} km² ({n['added_n']} areas)")
+    ok, auto = f(km['approved_m2'], 3), f(km['auto_m2'], 3)
+    s["meta"] = s["meta"] + [[T("المراجعة", "Review"), T(f"{reviewer}، {report_ar.L(when[:10])}: {change}", f"{reviewer}, {when[:10]}: {change}")]]
+    s["kpis"] = [[T("المعتمد بعد المراجعة", "Approved after review"), T(f"{ok} كم²", f"{ok} km²")], [T("بالدونم", "In dunam"), f"{dunam:,.0f}"],
+                 [T("الآلي قبل المراجعة", "Automatic, before review"), T(f"{auto} كم²", f"{auto} km²")], s["kpis"][3]]
+    s["read"] = [T(f"المساحة المعتمدة بعد المراجعة نحو {ok} كم² ({dunam:,.0f} دونماً). النتيجة الآلية كانت {auto} كم²؛ {change}.",
+                   f"The approved area after review is about {ok} km² ({dunam:,.0f} dunam). The automatic result was {auto} km²; {change}.")] + s["read"][1:]
+    s["date_table"] = s["date_table"] + [[T("المعتمد بعد المراجعة", "Approved after review"), f(km["approved_m2"], 3), "-", "-"]]
+    s["chart_flag"] = T(" (النتيجة الآلية قبل المراجعة)", " (automatic result, before review)")
     s["generated"], s["engine_version"] = when, __version__
-    notes = ["الخريطة تعرض النتيجة المعتمدة. الرسوم والأرقام حسب التاريخ تعرض النتيجة الآلية قبل المراجعة."]
+    notes = [T("الخريطة تعرض النتيجة المعتمدة. الرسوم والأرقام حسب التاريخ تعرض النتيجة الآلية قبل المراجعة.",
+               "The map shows the approved result. The charts and the figures by date show the automatic result, before review.")]
     if n["far_kept_n"]:
-        notes.append(f"بقع أبعد من {n['far_m']:.0f} م عن النهر أبقاها المراجع واعتُبرت غمراً: {n['far_kept_n']}.")
+        notes.append(T(f"بقع أبعد من {n['far_m']:.0f} م عن النهر أبقاها المراجع واعتُبرت غمراً: {n['far_kept_n']}.",
+                       f"Patches farther than {n['far_m']:.0f} m from the river that the reviewer kept as inundation: {n['far_kept_n']}."))
     if n["reasons"]:
-        notes.append("أسباب الحذف: " + "، ".join(f"{k} ({v})" for k, v in n["reasons"].items()) + ".")
+        notes.append(T("أسباب الحذف: ", "Reasons for removing: ")
+                     + T("، ", ", ").join(f"{T(k, REASONS_EN.get(k, k))} ({v})" for k, v in n["reasons"].items()) + ".")
     s["notes"] = notes + s["notes"]
-    s["accuracy_note"] = "مؤشرات الدقة أعلاه للنتيجة الآلية. المراجعة تمت على الصور وليست تحققاً ميدانياً."
+    s["accuracy_note"] = T("مؤشرات الدقة أعلاه للنتيجة الآلية. المراجعة تمت على الصور وليست تحققاً ميدانياً.",
+                           "The accuracy indicators above are for the automatic result. The review was made on the images and is not a field check.")
     return s
 
 
