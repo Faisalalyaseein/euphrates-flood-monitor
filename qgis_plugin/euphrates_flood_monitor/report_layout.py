@@ -272,7 +272,7 @@ def _priority_page(layout, pc, b, p, how):
     b.label(p["line"], X0, y - 1, W, 6, 2, size=8.5, valign=Qt.AlignVCenter)
     y += 7
     if p["rows"]:
-        widths = [8, 20, 16, 13, 68, 27, 34]
+        widths = [8, 20, 23, 13, 61, 27, 34]
         widths = [w * W / sum(widths) for w in widths]
         y = b.grid(X0 + W, y, widths, [p["head"]] + p["rows"], 2, size=7, row_h=9.0)
     y = b.heading(how, y + 2, 2)

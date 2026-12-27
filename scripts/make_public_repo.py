@@ -2,7 +2,7 @@
 
   python scripts\\make_public_repo.py [destination]      default: ..\\_github\\euphrates-flood-monitor
 
-No partner data, no outputs, no cache, no Python packages (the release zip carries those). docs/release holds the Arabic guide, diagram and a sample report (the guide and diagram carry partner logos and a work e-mail: check before making the repository public).
+No partner data, no outputs, no cache, no Python packages (the release zip carries those). docs/release holds the Arabic guide, diagram and a sample report (copies without partner logos or an e-mail: scripts/make_guide.py and make_ipo_diagram.py --public).
 The destination (except its .git folder) is emptied and rebuilt each time.
 """
 import os
