@@ -312,7 +312,7 @@
     ];
     if (here.length) {
       var kms = here.map(function (p) { return p.km; });
-      rows.push([T("الكيلومتر على النهر", "River km"), fmt(Math.min.apply(null, kms), 1) + T(" إلى ", " to ") + fmt(Math.max.apply(null, kms), 1)]);
+      rows.push([T("كم من نقطة البداية", "km from the start"), fmt(Math.min.apply(null, kms), 1) + T(" إلى ", " to ") + fmt(Math.max.apply(null, kms), 1)]);
     }
     var html = "<table>" + rows.map(function (r) { return "<tr><th>" + r[0] + "</th><td><bdi>" + r[1] + "</bdi></td></tr>"; }).join("") + "</table>";
     here.sort(function (x, y) { return x.rank - y.rank; });

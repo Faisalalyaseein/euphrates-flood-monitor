@@ -259,7 +259,7 @@ def priority_section(data: dict, live: bool = False) -> str:
                     f'<div class="muted">{_e(sep.join(s["confidence_reasons"]))}</div></td><td>{_ltr(at)}</td>'
                     + (f'<td><button type="button" onclick="efmGo({s["rank"]})">{T("على الخريطة", "Show on map")}</button></td>' if live else "") + "</tr>")
     rows = "".join(body)
-    head = ("#", T("الدرجة", "Level"), T("الكيلومتر", "km"), T("دونم", "Dunam"), T("السبب", "Reason"), T("الثقة", "Confidence"), T("الإحداثيات", "Coordinates"))
+    head = ("#", T("الدرجة", "Level"), T("كم من البداية", "km from start"), T("دونم", "Dunam"), T("السبب", "Reason"), T("الثقة", "Confidence"), T("الإحداثيات", "Coordinates"))
     table = ('<table><thead><tr>' + "".join(f"<th>{h}</th>" for h in head) + f'{"<th></th>" if live else ""}</tr></thead><tbody>{rows}</tbody></table>'
              ) if rows else f'<p>{T("لا توجد مساحات غمر جديدة.", "No new inundation.")}</p>'
     total = len(data["sites"])
@@ -447,7 +447,7 @@ def _places_view(data: dict) -> str:
                     f'<td data-s="{s["km"]}">{_ltr(km)}</td><td>{_e(admin.place(s, english()) or "-")}</td><td data-s="{s["area_dunam"]}">{_ltr(area)}</td><td data-s="{farm}">{_ltr(farmed)}</td>'
                     f'<td>{_e(T("، ", ", ").join(s["reasons"]))}</td><td>{_e(s["confidence"])}'
                     f'<div class="muted">{_e(T("، ", ", ").join(s["confidence_reasons"]))}</div></td><td>{_ltr(at)}</td></tr>')
-    head = (("#", True), (T("الدرجة", "Level"), True), (T("الكيلومتر", "km"), True), (T("القضاء، الناحية", "District, sub-district"), False), (T("دونم", "Dunam"), True), (T("زراعة وأشجار (دونم)", "Crops and trees (dunam)"), True),
+    head = (("#", True), (T("الدرجة", "Level"), True), (T("كم من البداية", "km from start"), True), (T("القضاء، الناحية", "District, sub-district"), False), (T("دونم", "Dunam"), True), (T("زراعة وأشجار (دونم)", "Crops and trees (dunam)"), True),
             (T("السبب", "Reason"), False), (T("الثقة", "Confidence"), False), (T("الإحداثيات", "Coordinates"), False))
     ths = "".join(f'<th data-k="1">{h}</th>' if k else f"<th>{h}</th>" for h, k in head)
     rules = "".join(f"<li>{_e(n)}</li>" for n in data.get("notes") or [])
@@ -595,7 +595,8 @@ def _build(run_dir: Path) -> Path:
     change_html = f'<div class="change">{_e(change)}</div>' if change else ""
     river = _river_line(run_dir, cfg) if sites else []
     drawing = overview.overview_map(sites, river, bool(live)) if sites else ""
-    stats = (f'{warn}<div class="tiles">{tiles_html}</div>{change_html}{drawing}{overview.images_section(info)}'
+    spot = s.get("place") or {}
+    stats = (f'{warn}<div class="tiles">{tiles_html}</div>{change_html}{overview.place_section(spot)}{drawing}{overview.images_section(info)}'
              f'<div class="cols"><div>{_levels_section(sites)}{along}{map_html}</div><div>{_first_places(sites, bool(live))}{by_date}{facts_html}</div></div>'
              f'{_runs_table(run_dir)}'
              f'<section class="c5"><h2>{T("ملاحظات", "Notes")}</h2><ul>{notes}</ul></section>'
@@ -615,7 +616,7 @@ def _build(run_dir: Path) -> Path:
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{_e(s.get('title', T('داشبورد الغمر', 'Inundation dashboard')))}</title><style>{_css()}{TAB_CSS}{overview.CSS}</style></head>
 <body>
-<header>{theme.logos_html()}<h1>{_e(s.get('title', ''))}</h1><p>{_e(s.get('subtitle', ''))}</p>
+<header>{theme.logos_html()}<h1>{_e(s.get('title', ''))}</h1><p>{_e(s.get('subtitle', ''))}{_e(T('، ', ', ') + spot['position'] if spot.get('position') and not (spot['start']['near'] and spot['end']['near']) else '')}</p>
 <p>{_e(info["satellite_line"])} · {T("صور الغمر:", "Inundation images:")} {_e(info["event_dates"])} · {T("تقدير من صور الأقمار، غير متحقق ميدانياً", "Estimated from satellite images, not field-verified")}</p>{_radar_note(run_dir, cfg)}</header>
 <nav class="tabbar">{tab_html}<span class="sp"></span>{''.join(links)}<button type="button" onclick="window.print()">{T("اطبع الصفحة", "Print this page")}</button></nav>
 <main class="view" id="v-stats">{stats}</main>

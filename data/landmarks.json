@@ -1,0 +1,10 @@
+{
+  "source": "OpenStreetMap contributors (ODbL), read 2026-12-27; positions are approximate",
+  "places": [
+    {"key": "border", "ar": "الحدود السورية (القائم)", "en": "the Syrian border (Al-Qaim)", "lat": 34.422910, "lon": 40.991874},
+    {"key": "haditha", "ar": "سد حديثة", "en": "Haditha dam", "lat": 34.208895, "lon": 42.367691},
+    {"key": "ramadi", "ar": "سدة الرمادي", "en": "Ramadi barrage", "lat": 33.434242, "lon": 43.265411},
+    {"key": "fallujah", "ar": "سدة الفلوجة", "en": "Fallujah barrage", "lat": 33.308663, "lon": 43.772419},
+    {"key": "hindiya", "ar": "سدة الهندية", "en": "Hindiya barrage", "lat": 32.729124, "lon": 44.268151}
+  ]
+}

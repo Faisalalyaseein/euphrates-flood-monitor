@@ -245,7 +245,7 @@ def build_layout(project, summary_path, title=None):
     b.label(word(f"مساحة مياه المرجع في المنطقة: {ref} كم²", f"Reference water area in the region: {ref} km²"), X0, y - 1, W, 5, 1, size=8, color=GREY)
     y += 6
     if long_run and Path(img["chart_sections"]).exists():
-        along = word("الغمر على طول النهر (كل قطاع 10 كم", "Along the river (10 km sections")
+        along = word("الغمر على طول المقطع (كل 10 كم من نقطة البداية", "Along the stretch (every 10 km from the start")
         y = b.heading(along + (word("، البنفسجي لم يُرصد)", ", purple = not observed)") if warn else ")") + s.get("chart_flag", ""), y, 1)
         b.picture(img["chart_sections"], X0, y, W, 34, 1)
         y += 36

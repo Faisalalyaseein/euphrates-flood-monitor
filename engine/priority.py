@@ -483,7 +483,7 @@ def for_report(data: dict) -> dict:
                      + (T(f" يظهر هنا أول {TOP}، والقائمة الكاملة في tables/priority_sites.csv.",
                           f" The first {TOP} are shown; the full list is in tables/priority_sites.csv.") if total > TOP else ""))
             if total else T("لا توجد مساحات غمر جديدة.", "No new inundation."),
-            "head": ["#", T("الدرجة", "Level"), T("الكيلومتر / القضاء", "km / district"), T("دونم", "Dunam"), T("السبب", "Reason"), T("الثقة", "Confidence"), T("الإحداثيات", "Coordinates")],
+            "head": ["#", T("الدرجة", "Level"), T("كم من البداية / القضاء", "km from start / district"), T("دونم", "Dunam"), T("السبب", "Reason"), T("الثقة", "Confidence"), T("الإحداثيات", "Coordinates")],
             "rows": rows,
             "rules": rules_text(data["rules"]), "notes": data["notes"]}
 

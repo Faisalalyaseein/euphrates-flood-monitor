@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from . import __version__
+from . import place
 from . import sources
 from . import water as W
 from .lang import T, english
@@ -255,7 +256,7 @@ def unobserved(tab, radar: bool = False) -> dict | None:
             reasons.append(T("تعذّر تحليلها (الصور أو الاتصال)", "could not be analysed (images or connection)"))
     total = float(sec.actual_length_km.sum())
     missed = float(bad.actual_length_km.sum())
-    where = T("، ", ", ").join(T(f"الكيلومتر {L(format(round(a), 'd'))} إلى {L(format(round(b), 'd'))}", f"km {round(a)} to {round(b)}") for a, b in spans)
+    where = T("، ", ", ").join(T(f"من كم {L(format(round(a), 'd'))} إلى {L(format(round(b), 'd'))} من نقطة البداية", f"km {round(a)} to {round(b)} from the start") for a, b in spans)
     return {"km": missed, "total_km": total, "seen_km": total - missed, "n": len(bad), "n_all": len(sec), "where": where,
             "spans": spans, "ids": list(bad.segment_id), "reason": T(" و", " and ").join(dict.fromkeys(reasons))}
 
@@ -280,6 +281,18 @@ def _flow_rows(cfg) -> list:
 
 # ---------------------------------------------------------------- summary with Arabic text
 
+def _spot(cfg, sec, run_dir) -> dict | None:
+    """The stretch's two ends and surroundings; None when the run's river line cannot be read."""
+    if run_dir is None or sec.empty:
+        return None
+    try:
+        from . import priority
+        line = priority._route_line(Path(run_dir), cfg.to_dict())
+        return place.describe(line, float(sec.start_chainage_km.min()), float(sec.end_chainage_km.max()), float(sec.actual_length_km.sum()))
+    except Exception:                                  # a description must never stop the report
+        return None
+
+
 def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, seconds: float, run_dir=None) -> dict:
     c = tab[tab.segment_id == "CORRIDOR"].iloc[0]
     sec = tab[tab.segment_id != "CORRIDOR"]
@@ -302,6 +315,10 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
                else T(f"القطاعات {secs[0]} إلى {secs[-1]}", f"sections {secs[0]} to {secs[-1]}"))
     where = (T("المنطقة المرسومة (مضلع/مستطيل) على نهر الفرات، ", "Drawn area (polygon or rectangle) on the Euphrates, ") if st["given"]
              else T("المقطع المختار من نهر الفرات، ", "Chosen stretch of the Euphrates, ")) + sec_txt
+    spot = _spot(cfg, sec, run_dir)
+    if spot:
+        length = L(f"{spot['length_km']:g}")
+        where = (T("منطقة مرسومة: ", "Drawn area: ") if st["given"] else "") + spot["title"] + T(f"، بطول {length} كم", f", {spot['length_km']:g} km")
     where_full = where
     base_src = extras.get("baseline_sources") or []
     if radar:
@@ -328,34 +345,28 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
     inside = (T("ضمن منطقة الدراسة", "in the study area") if gap is None else
               T(f"في الجزء الذي أمكن رصده ({_f(gap['seen_km'], 0)} كم من {_f(gap['total_km'], 0)} كم)",
                 f"in the part that could be seen ({_f(gap['seen_km'], 0)} of {_f(gap['total_km'], 0)} km)"))
-    read = [T(f"المساحة التي غمرتها المياه حديثاً {inside} نحو {_f(new_km2)} كم² ({new_du:,.0f} دونماً)، "
-              f"أي {_f(pct, 1)}٪ تقريباً من المساحة المحلَّلة ({_f(an, 1)} كم²).",
-              f"The newly inundated area {inside} is about {_f(new_km2)} km² ({new_du:,.0f} dunam), "
-              f"roughly {_f(pct, 1)}% of the analysed area ({_f(an, 1)} km²).")]
+    read = [T(f"المساحة المغمورة الجديدة {inside}: {_f(new_km2)} كم² ({new_du:,.0f} دونم)، أي {_f(pct, 1)}٪ من المساحة المفحوصة ({_f(an, 1)} كم²).",
+              f"Newly inundated area {inside}: {_f(new_km2)} km² ({new_du:,.0f} dunam), {_f(pct, 1)}% of the area checked ({_f(an, 1)} km²).")]
     if len(fair) > 1 and biggest["date"] != smallest["date"]:
-        why = (T("الاختلاف يعود لتغيّر الماء بين التواريخ، وقد يسبّبه أيضاً تموّج سطح الماء بالرياح في بعض صور الرادار.",
-                 "The difference comes from water changing between dates; wind on the water can also cause it in some radar images.") if radar else
-               T("الاختلاف يعود لتغيّر الماء بين التواريخ ولاختلاف نسبة الصور الخالية من الغيوم، لذلك انظر عمود «نسبة الرصد».",
-                 "The difference comes from water changing between dates and from cloud cover, so look at the Observed column."))
-        read.append(T(f"بين التواريخ التي رُصد فيها نصف المنطقة على الأقل كانت أكبر مساحة في {L(biggest['date'])} ({_f(biggest['new_km2'])} كم²) وأصغرها في "
-                      f"{L(smallest['date'])} ({_f(smallest['new_km2'])} كم²). ",
-                      f"Among the dates that saw at least half of the area, the largest was on {biggest['date']} ({_f(biggest['new_km2'])} km²) and the "
-                      f"smallest on {smallest['date']} ({_f(smallest['new_km2'])} km²). ") + why)
+        why = (T("الفرق سببه تغيّر الماء، وقد تؤثر الرياح على صور الرادار.", "The difference is the water changing; wind can also affect radar images.") if radar else
+               T("الفرق سببه تغيّر الماء ونسبة الغيوم.", "The difference is the water changing and the cloud cover."))
+        read.append(T(f"أكبر مساحة: {L(biggest['date'])} ({_f(biggest['new_km2'])} كم²). أصغر مساحة: {L(smallest['date'])} ({_f(smallest['new_km2'])} كم²). ",
+                      f"Largest: {biggest['date']} ({_f(biggest['new_km2'])} km²). Smallest: {smallest['date']} ({_f(smallest['new_km2'])} km²). ") + why)
     if partial and len(rows) > 1:
         which_ar = "، ".join(f"{L(r['date'])} ({r['observed_pct']:.0f}٪)" for r in partial)
         which_en = ", ".join(f"{r['date']} ({r['observed_pct']:.0f}%)" for r in partial)
-        read.append(T(f"تواريخ رصدت أقل من نصف المنطقة فلا تُقارن مساحتها: {which_ar}.",
-                      f"Dates that saw less than half of the area, so their figures are not compared: {which_en}."))
+        read.append(T(f"لم تدخل المقارنة لأنها رصدت أقل من نصف المنطقة: {which_ar}.",
+                      f"Left out of the comparison, they saw less than half of the area: {which_en}."))
     if radar:
-        read.append(T(f"هذه نتيجة رادار: يرى خلال الغيوم، وتغطيته {_f(acc['valid_coverage_pct'], 1)}٪ من المنطقة. لكنه قد يحسب الأرض "
-                      "الملساء ماءً، وقد لا يرى الماء تحت النخيل والقصب. راجع البقع على الخريطة قبل اعتماد الرقم.",
-                      f"This is a radar result: it sees through clouds and covers {_f(acc['valid_coverage_pct'], 1)}% of the area. But it can read "
-                      "smooth ground as water, and may miss water under palms and reeds. Check the patches on the map before using the figure."))
+        read.append(T(f"الرادار يرى خلال الغيوم (التغطية {_f(acc['valid_coverage_pct'], 1)}٪). قد يحسب الأرض الملساء ماءً، وقد لا يرى الماء تحت النخيل. "
+                      "راجع البقع على الخريطة قبل اعتماد الرقم.",
+                      f"Radar sees through cloud (coverage {_f(acc['valid_coverage_pct'], 1)}%). It can read smooth ground as water and miss water under palms. "
+                      "Check the patches on the map before using the figure."))
     else:
-        read.append(T(f"الرقم النهائي هو أفضل تاريخ مع سدّ فجوات الغيوم من تواريخ أخرى، وتغطيته {_f(acc['valid_coverage_pct'], 1)}٪ من المنطقة. "
-                      "المناطق المحجوبة بالغيوم لا تُحسب يابسة، لذا الرقم هو الحد الأدنى إن كانت التغطية أقل من 100٪.",
-                      f"The final figure is the best date, with cloud gaps filled from other dates, and covers {_f(acc['valid_coverage_pct'], 1)}% of the area. "
-                      "Cloud-covered ground is not counted as dry, so below 100% coverage the figure is a minimum."))
+        read.append(T(f"الرقم من أوضح تاريخ، وسُدّت فجوات الغيوم من تواريخ أخرى (التغطية {_f(acc['valid_coverage_pct'], 1)}٪). "
+                      "إذا كانت أقل من 100٪ فالرقم حدّ أدنى.",
+                      f"The figure is from the clearest date, with cloud gaps filled from other dates (coverage {_f(acc['valid_coverage_pct'], 1)}%). "
+                      "Below 100% it is a minimum."))
 
     acc_rows = [
         (T("نسبة المنطقة التي رُصدت بوضوح في الفترتين", "Share of the area seen clearly in both periods")
@@ -395,24 +406,24 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
     source = (T("مصدر الصور: رادار القمر الصناعي " + L("Sentinel-1") + " (دقة 10 م، استقطاب " + L("VV") + ")",
                 "Images: Sentinel-1 satellite radar (10 m, VV polarisation)") if radar else
               T("مصدر الصور: القمر الصناعي Sentinel-2 (دقة 10 م)", "Images: Sentinel-2 satellite (10 m)"))
-    notes = [T(f"{source} عبر Microsoft Planetary Computer. فترة الغمر المبحوثة: {L(cfg.event[0])} إلى {L(cfg.event[1])}.",
-               f"{source} through Microsoft Planetary Computer. Inundation period looked at: {cfg.event[0]} to {cfg.event[1]}."),
-             T(f"مرجع المقارنة (قبل الغمر): {base_txt}.", f"Compared with (before the inundation): {base_txt}."),
-             T("يقيس التقرير مساحة المياه السطحية فقط، ولا يقيس العمق أو التصريف.", "The report measures the area of surface water only, not depth or discharge."),
-             (T("الرادار يخترق الغيوم. حدوده: الأرض الملساء والإسفلت وظل الرادار قد تظهر ماءً، والرياح قد تخفي الماء، والماء تحت النخيل قد لا يظهر.",
-                "Radar passes through clouds. Its limits: smooth ground, asphalt and radar shadow can look like water, wind can hide water, and water under palms may not show.")
-              if radar else T("الغيوم وظلالها لا تُحتسب يابسة. المناطق المحجوبة تُذكر كنسبة غير مرصودة.",
-                              "Clouds and their shadows are not counted as dry. Hidden areas are reported as the share not observed.")),
-             T("الأرقام نتيجة تصنيف آلي للصور، وهي تقدير جيد للمساحة وليست مسحاً ميدانياً. للقرار المهم قارنها بصور أو قياسات ميدانية.",
-               "The figures come from automatic classification of images. They estimate the area and are not a field survey. Check them against field pictures or measurements before an important decision."),
-             T("خطّ النهر من OpenStreetMap (© مساهمو OpenStreetMap، ترخيص ODbL). الارتفاعات من Copernicus DEM وغطاء الأرض من ESA WorldCover.",
-               "River line from OpenStreetMap (© OpenStreetMap contributors, ODbL). Elevation from Copernicus DEM and land cover from ESA WorldCover.")]
+    notes = [T(f"{source} من Microsoft Planetary Computer. فترة البحث: {L(cfg.event[0])} إلى {L(cfg.event[1])}.",
+               f"{source} from Microsoft Planetary Computer. Period searched: {cfg.event[0]} to {cfg.event[1]}."),
+             T(f"المقارنة مع: {base_txt}.", f"Compared with: {base_txt}."),
+             T("التقرير يقيس مساحة الماء على السطح فقط، لا العمق ولا التصريف.", "The report measures the area of surface water only, not depth or discharge."),
+             (T("حدود الرادار: الأرض الملساء والإسفلت قد تظهر ماءً، والرياح والنخيل قد تخفي الماء.",
+                "Radar limits: smooth ground and asphalt can look like water; wind and palms can hide water.")
+              if radar else T("الغيوم وظلالها لا تُحسب يابسة، وتُذكر كنسبة غير مرصودة.",
+                              "Cloud and shadow are not counted as dry; they are reported as not observed.")),
+             T("النتيجة تصنيف آلي للصور وليست مسحاً ميدانياً. تحقق ميدانياً قبل أي قرار مهم.",
+               "The result is an automatic classification of images, not a field survey. Check in the field before an important decision."),
+             T("خط النهر ومواقع السدود: OpenStreetMap (ODbL). الارتفاعات: Copernicus DEM. غطاء الأرض: ESA WorldCover. حدود الأقضية: OCHA.",
+               "River line and dam positions: OpenStreetMap (ODbL). Elevation: Copernicus DEM. Land cover: ESA WorldCover. District boundaries: OCHA.")]
     if extras.get("parts"):
         length = _f(float(sec.actual_length_km.sum()), 0)
-        notes.insert(0, T(f"المقطع طويل ({length} كم)، فنُفّذ التحليل على {extras['parts']} أجزاء (نحو 40 كم لكل جزء) ثم دُمجت النتائج في هذا التقرير. تفاصيل كل جزء في المجلد parts.",
-                          f"The stretch is long ({length} km), so it was analysed in {extras['parts']} parts of about 40 km and merged into this report. Each part's details are in the parts folder."))
+        notes.insert(0, T(f"المقطع طويل ({length} كم)، فحُلّل على {extras['parts']} أجزاء ثم جُمعت النتائج.",
+                          f"The stretch is long ({length} km), so it was analysed in {extras['parts']} parts and merged."))
         if top_rows:
-            read.append(T("أكثر القطاعات غمراً (بالكيلومتر على مجرى النهر): ", "Sections with most inundation (km along the river): ")
+            read.append(T("أكثر القطاعات غمراً (كم من نقطة البداية): ", "Sections with most inundation (km from the start): ")
                         + T("، ", ", ").join(T(f"{r[0]} ({r[1]} كم²)", f"{r[0]} ({r[1]} km²)") for r in top_rows[:3]) + ".")
     if msgs:
         skip = gap["ids"] if gap else []                    # said in Arabic below, not as raw engine messages
@@ -431,22 +442,31 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
     if info:
         source_rows = [(T("القمر الصناعي", "Satellite"), info["satellite_line"]),
                        (T("تواريخ صور الغمر", "Inundation image dates"), info["event_dates"])]
-        offset = sources.river_offset_km(run_dir)
-        if offset is not None and a0 is not None:
-            start = L(f"{round(a0 + offset)}")
-            source_rows.append((T("موقع المقطع على النهر", "Where on the river"),
-                                T(f"يبدأ عند الكيلومتر {start} تقريباً؛ أرقام الكيلومتر هنا محسوبة من نقطة بدايته",
-                                  f"starts near river km {start}; kilometres here count from that start")))
         if info["full"]:
             notes.insert(0, info["full"])
+
+    ends = []
+    if spot:
+        where_bits = [spot["position"]] if spot["position"] else []
+        if spot["districts"]:
+            where_bits.append(T("يمر بأقضية: ", "districts: ") + T("، ", ", ").join(spot["districts"]))
+        if where_bits:
+            ends.append((T("الموقع", "Location"), T("؛ ", "; ").join(where_bits)))
+        ends += [(T("نقطة البداية (أعلى النهر)", "Start point (upstream)"), place.end_text(spot["start"])),
+                 (T("نقطة النهاية (أسفل النهر)", "End point (downstream)"), place.end_text(spot["end"]))]
+        km = [spot["start"]["river_km"], spot["end"]["river_km"]]
+        if None not in km:
+            a_km, b_km = L(f"{km[0]:.0f}"), L(f"{km[1]:.0f}")
+            ends.append((T("المسافة من الحدود السورية", "Distance from the Syrian border"),
+                         T(f"من {a_km} إلى {b_km} كم على مجرى النهر", f"{km[0]:.0f} to {km[1]:.0f} km along the river")))
 
     summary = {
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "engine_version": __version__, "runtime_s": seconds,
         "lang": "en" if english() else "ar",
         "title": T("تقرير المساحات المغمورة على نهر الفرات", "Inundated areas along the Euphrates"),
-        "subtitle": where,
+        "subtitle": where, "place": spot,
         "warning": warning, "unobserved_spans": gap["spans"] if gap else [],
-        "meta": [(T("منطقة الدراسة", "Study area"), where), (T("طول المقطع", "Length"), T(f"{_f(float(sec.actual_length_km.sum()), 1)} كم", f"{_f(float(sec.actual_length_km.sum()), 1)} km")),
+        "meta": [(T("منطقة الدراسة", "Study area"), where)] + ends + ([] if spot else [(T("طول المقطع", "Length"), T(f"{_f(float(sec.actual_length_km.sum()), 1)} كم", f"{_f(float(sec.actual_length_km.sum()), 1)} km"))]) + [
                  (T("فترة الغمر", "Inundation period"), T(f"{L(cfg.event[0])} إلى {L(cfg.event[1])}", f"{cfg.event[0]} to {cfg.event[1]}")), (T("المقارنة مع", "Compared with"), base_txt),
                  (T("أفضل تاريخ رصداً", "Best observed date"), T(f"{L(best['date'])} (تغطية {best['comparable_pct']:.0f}٪)", f"{best['date']} (coverage {best['comparable_pct']:.0f}%)") if best else "-")]
                 + source_rows + _flow_rows(cfg),
@@ -501,7 +521,7 @@ def write_html(path: Path, s: dict) -> None:
         css = (css.replace("text-align:right", "text-align:left").replace("border-right", "border-left")
                .replace("margin-left", "margin-right").replace("padding-right", "padding-left"))
     heads = {
-        "map": T("خريطة الغمر", "Inundation map"), "along": T("الغمر على طول النهر (كل قطاع 10 كم", "Along the river (10 km sections"),
+        "map": T("خريطة الغمر", "Inundation map"), "along": T("الغمر على طول المقطع (كل 10 كم من نقطة البداية", "Along the stretch (every 10 km from the start"),
         "purple": T("، البنفسجي لم يُرصد", ", purple = not observed"), "read": T("ماذا تعني الأرقام؟", "What the figures mean"),
         "dates": T("المساحات المغمورة حسب التاريخ ومقارنتها", "Inundated area by date"),
         "base": T(f"مساحة مياه المرجع في المنطقة: {_f(s['baseline_water_km2'])} كم².", f"Reference water area in the region: {_f(s['baseline_water_km2'])} km²."),

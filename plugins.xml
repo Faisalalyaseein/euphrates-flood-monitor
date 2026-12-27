@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plugins>
-  <pyqgis_plugin name="Euphrates Inundation Monitor" version="5.8.0">
+  <pyqgis_plugin name="Euphrates Inundation Monitor" version="5.9.0">
     <description><![CDATA[Inundation change along the Euphrates from Sentinel-2 or Sentinel-1: newly inundated area, review, report and maps.]]></description>
     <about><![CDATA[Sentinel-2 or Sentinel-1 radar, review of the result, priority places, PDF report and dashboard in Arabic or English, printable maps. Everything the tool needs is inside the plugin. Estimates from satellite images, not field-verified.]]></about>
-    <version>5.8.0</version>
+    <version>5.9.0</version>
     <qgis_minimum_version>3.34</qgis_minimum_version>
     <homepage>https://github.com/Faisalalyaseein/euphrates-flood-monitor</homepage>
-    <file_name>euphrates_flood_monitor-5.8.0.zip</file_name>
+    <file_name>euphrates_flood_monitor-5.9.0.zip</file_name>
     <author_name>Faisal Alaa</author_name>
-    <download_url>https://github.com/Faisalalyaseein/euphrates-flood-monitor/releases/download/v5.8.0/euphrates_flood_monitor-5.8.0.zip</download_url>
+    <download_url>https://github.com/Faisalalyaseein/euphrates-flood-monitor/releases/download/v5.9.0/euphrates_flood_monitor-5.9.0.zip</download_url>
     <uploaded_by>Faisalalyaseein</uploaded_by>
     <experimental>False</experimental>
     <deprecated>False</deprecated>

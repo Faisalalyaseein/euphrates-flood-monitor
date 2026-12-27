@@ -47,11 +47,40 @@ CSS = """
 .imgs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:8px}
 .imgs div{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:7px 11px}
 .imgs small{display:block;color:#64748b}.imgs b{font-size:15px}
+.stretch{font-size:19px;font-weight:700;margin:2px 0 0}.ends span{display:block;font-size:13.5px}.ends a{font-size:12.5px}.ends{margin-top:10px}
 .why{background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:8px 12px}
 .passes{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .passes span{border:1px solid #cbd5e1;border-radius:999px;padding:1px 10px;font-size:12.5px}
 .passes span.clear{border-color:#00796B;color:#00796B;font-weight:700}.passes span.cloudy{color:#94a3b8}
 """
+
+
+def place_section(spot: dict) -> str:
+    """Where the stretch is: its two ends with coordinates, and what lies around them."""
+    if not spot:
+        return ""
+    def box_(label, e):
+        what = [e["near"]] if e["near"] else []
+        if e["district"]:
+            what.append(T(f"قضاء {e['district']}", f"{e['district']} district"))
+        if e["sub"]:
+            what.append(T(f"ناحية {e['sub']}", f"{e['sub']} sub-district"))
+        ll = f"{e['lat']:.5f}, {e['lon']:.5f}"
+        return (f'<div><small>{_e(label)}</small><b>{_e(T("، ", ", ").join(what) or ll)}</b>'
+                f'<span><bdi dir="ltr">{ll}</bdi></span><span class="muted"><bdi dir="ltr">UTM 38N: {e["x"]}, {e["y"]}</bdi></span>'
+                f'<a href="https://www.google.com/maps/search/?api=1&query={e["lat"]},{e["lon"]}" target="_blank" rel="noopener">{T("افتح في خرائط Google", "Open in Google Maps")}</a></div>')
+    facts = [T(f"الطول على النهر: {spot['length_km']:g} كم", f"Length along the river: {spot['length_km']:g} km")]
+    if spot["position"]:
+        facts.append(spot["position"])
+    if spot["districts"]:
+        facts.append(T("أقضية: ", "Districts: ") + T("، ", ", ").join(spot["districts"]))
+    km = [spot["start"]["river_km"], spot["end"]["river_km"]]
+    if None not in km:
+        facts.append(T(f"من كم {km[0]:.0f} إلى كم {km[1]:.0f} من الحدود السورية", f"km {km[0]:.0f} to {km[1]:.0f} from the Syrian border"))
+    chips = "".join(f"<span>{_e(f)}</span>" for f in facts)
+    return (f'<section class="c6"><h2>{icon("river")}{T("أين المقطع؟", "Where is this stretch?")}</h2><p class="stretch">{_e(spot["title"])}</p>'
+            f'<div class="passes">{chips}</div><div class="imgs ends">{box_(T("البداية (أعلى النهر)", "Start (upstream)"), spot["start"])}'
+            f'{box_(T("النهاية (أسفل النهر)", "End (downstream)"), spot["end"])}</div></section>')
 
 
 def images_section(info: dict) -> str:

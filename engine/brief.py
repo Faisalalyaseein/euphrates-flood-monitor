@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import confirm, theme
+from . import confirm, place, theme
 from .dashboard import CSS, SHAPE, _json, _priority_data, _rows, _num, _pick, run_facts
 
 BRIEF, MESSAGE, KML = "موقف_المدير.html", "رسالة_واتساب.txt", "مواقع_الغمر.kml"
@@ -79,6 +79,13 @@ def change_since(run_dir: Path, now: dict, sites: list, dunam: float) -> dict:
     return {"line": line, "new": new}
 
 
+def _stretch(s: dict, a, b) -> str:
+    spot = s.get("place")
+    if spot:
+        return f"{spot['title']}، بطول {spot['length_km']:g} كم" + (f"، {spot['position']}" if spot["position"] else "")
+    return "" if a is None else f"من الكيلومتر {a:g} إلى {b:g} من نقطة البداية"
+
+
 def gather(run_dir: Path) -> dict | None:
     s = _json(run_dir / "report" / "summary.json")
     now = run_facts(run_dir)
@@ -95,7 +102,7 @@ def gather(run_dir: Path) -> dict | None:
     a, b = _num(total.get("start_chainage_km")), _num(total.get("end_chainage_km"))
     return {
         "event": now["event"], "sensor": "رادار Sentinel-1" if now["sensor"] == "s1" else "بصري Sentinel-2",
-        "optical": confirm.load(run_dir), "radar": now["sensor"] == "s1", "stretch": "" if a is None else f"من الكيلومتر {a:g} إلى {b:g} على مجرى النهر",
+        "optical": confirm.load(run_dir), "radar": now["sensor"] == "s1", "stretch": _stretch(s, a, b), "place": s.get("place"),
         "km2": km2, "dunam": km2 * 400, "reviewer": review.get("reviewer") if review else None,
         "warning": s.get("warning") or "", "generated": s.get("generated", ""),
         "counts": data.get("counts"), "sites": sites, "change": change_since(run_dir, now, sites, km2 * 400),
@@ -110,11 +117,21 @@ def _radar_line(d: dict) -> str:
     return line
 
 
+def _ends(d: dict) -> str:
+    spot = d.get("place")
+    if not spot:
+        return ""
+    return (f'<p>البداية: <bdi dir="ltr">{place.coords(spot["start"])}</bdi> · النهاية: <bdi dir="ltr">{place.coords(spot["end"])}</bdi></p>')
+
+
 def message(d: dict) -> str:
     """Short Arabic text for WhatsApp."""
     lines = ["*موقف الغمر على نهر الفرات*", f"الفترة: {d['event'][0]} إلى {d['event'][1]} ({d['sensor']})"]
     if d["stretch"]:
         lines.append(f"المقطع: {d['stretch']}")
+    if d.get("place"):
+        lines.append(f"البداية: {place.coords(d['place']['start'])}")
+        lines.append(f"النهاية: {place.coords(d['place']['end'])}")
     status = f"معتمد بعد مراجعة {d['reviewer']}" if d["reviewer"] else "آلي، بلا مراجعة"
     lines.append(f"الغمر الجديد: {d['dunam']:,.0f} دونم ({d['km2']:.2f} كم²)، {status}")
     if d["radar"]:
@@ -172,7 +189,7 @@ def page(d: dict) -> str:
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>موقف الغمر {e(d['event'][1])}</title><style>{CSS}{_PAGE_CSS}</style></head>
 <body>
-<header>{theme.logos_html()}<h1>موقف الغمر على نهر الفرات</h1><p>الفترة <bdi dir="ltr">{e(d['event'][0])}</bdi> إلى <bdi dir="ltr">{e(d['event'][1])}</bdi> · {e(d['sensor'])} · {e(d['stretch'])}</p>
+<header>{theme.logos_html()}<h1>موقف الغمر على نهر الفرات</h1><p>الفترة <bdi dir="ltr">{e(d['event'][0])}</bdi> إلى <bdi dir="ltr">{e(d['event'][1])}</bdi> · {e(d['sensor'])} · {e(d['stretch'])}</p>{_ends(d)}
 <p>{by}</p></header>
 <main class="sheet">
 <div class="actions send"><button onclick="window.print()">اطبع أو احفظ PDF</button><button onclick="efmCopy()">انسخ رسالة واتساب</button><span id="copied" class="muted"></span></div>

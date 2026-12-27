@@ -17,7 +17,7 @@ It measures **water extent only** (not depth or flow). The numbers are an estima
 
 **Everything is inside one plugin zip** (the analysis engine, the river line, the stored August water of the whole Iraqi river). There is nothing else to download or run.
 
-1. Download **`euphrates_flood_monitor-5.8.0.zip`** from the **[Releases](../../releases/latest)** page. Do not unzip it.
+1. Download **`euphrates_flood_monitor-5.9.0.zip`** from the **[Releases](../../releases/latest)** page. Do not unzip it.
 2. In QGIS: *Plugins > Manage and Install Plugins > **Install from ZIP***, choose the file, press **Install Plugin**.
 3. The tool is now in the **Plugins > Euphrates Inundation Monitor** menu (and in the Processing Toolbox under *Inundation monitoring*).
 
@@ -88,7 +88,7 @@ The engine talks to the Planetary Computer with the Python standard library only
 صور بصرية (Sentinel-2) أو رادار (Sentinel-1) للأيام الغائمة. تحصل على تقرير عربي PDF، وداشبورد، وموقف للمدير بصفحة واحدة، وملف KML للفرق الميدانية، وخرائط A3 وA4.
 
 **التثبيت (دقيقتان، مرة واحدة):** كل شي داخل ملف واحد.
-1. من صفحة **Releases** نزّل `euphrates_flood_monitor-5.8.0.zip` (لا تفكّه).
+1. من صفحة **Releases** نزّل `euphrates_flood_monitor-5.9.0.zip` (لا تفكّه).
 2. من QGIS: Plugins ثم Manage and Install Plugins ثم **Install from ZIP**، اختر الملف ثم Install Plugin.
 3. أعد تشغيل QGIS إذا كانت نسخة قديمة مثبّتة.
 

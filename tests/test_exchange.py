@@ -93,3 +93,21 @@ def test_satellite_choice_prefers_optical_unless_it_would_miss_the_flood():
     assert choose.decide(opt, []) == ("s2", "clear")
     note = {"requested": "auto", "chosen": "s1", "code": "older", "optical": opt, "radar": rad}
     assert "2026-12-11" in choose.sentence(note) and "older" in choose.sentence(note, True)
+
+
+def test_a_stretch_is_described_by_its_ends_and_the_dams_around_it():
+    from engine import place
+    route = place._iraq()
+
+    def said(a, b):
+        return place.describe(route, a, b, b - a)
+
+    above = said(100, 180)                                   # between the border and Haditha dam
+    assert "الحدود السورية" in above["position"] and "قبل سد حديثة" in above["position"]
+    across = said(200, 260)                                  # over the dam
+    assert "ويمر بـسد حديثة" in across["position"]
+    below = said(221.5, 403.7)                               # dam to barrage
+    assert below["title"] == "نهر الفرات من سد حديثة إلى سدة الرمادي"
+    assert below["position"] == "بعد سد حديثة وقبل سدة الرمادي"
+    assert below["start"]["river_km"] < below["end"]["river_km"]
+    assert round(below["start"]["lat"], 2) == 34.20 and below["districts"][0] == "حديثة"
