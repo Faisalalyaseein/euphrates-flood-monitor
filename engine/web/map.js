@@ -152,7 +152,7 @@
   });
 
   // the layers tab
-  var bases = [["none", T("بدون خلفية (بلا إنترنت)", "No background (offline)")], ["esri", T("صور Esri (تحتاج إنترنت)", "Esri imagery (needs internet)")]];
+  var bases = [["none", T("صورة التشغيل (بلا إنترنت)", "The run's own picture (offline)")], ["esri", T("صور Esri (تحتاج إنترنت)", "Esri imagery (needs internet)")]];
   var overlays = [
     [T("صورة القمر من فترة الغمر", "Satellite image of the inundation period"), picture, null],
     [T("الغمر الجديد", "New inundation"), flood, "#e65014"],
@@ -161,20 +161,26 @@
     [T("المواقع المرقّمة", "Numbered places"), places, "#b91c1c"]
   ];
   if (D.missed.length) { overlays.push([T("ما انشاف (بلا صورة)", "Not observed (no image)"), missed, "#7e22ce"]); }
+  var first = navigator.onLine === false ? "none" : "esri";          // the run's own picture is the fallback without internet
   $("efm-layers").innerHTML = "<p class='muted'>" + T("الخلفية", "Background") + "</p>" +
-    bases.map(function (b, i) { return "<label><input type='radio' name='efm-base' value='" + b[0] + "'" + (i ? "" : " checked") + "> " + b[1] + "</label>"; }).join("") +
+    bases.map(function (b) { return "<label><input type='radio' name='efm-base' value='" + b[0] + "'" + (b[0] === first ? " checked" : "") + "> " + b[1] + "</label>"; }).join("") +
     "<p class='muted'>" + T("الطبقات", "Layers") + "</p>" +
     overlays.map(function (o, i) {
       return "<label><input type='checkbox' data-i='" + i + "' checked> " + (o[2] ? "<i style='background:" + o[2] + "'></i>" : "") + o[0] + "</label>";
     }).join("");
+  function background(value) {
+    var box = $("efm-layers").querySelector("input[data-i='0']");        // the run's picture would hide the Esri imagery
+    $("efm-layers").querySelector("input[name='efm-base'][value='" + value + "']").checked = true;
+    if (value === "esri") { esri.addTo(map); esri.bringToBack(); map.removeLayer(picture); box.checked = false; }
+    else { map.removeLayer(esri); picture.addTo(map); picture.eachLayer(function (l) { l.bringToBack(); }); box.checked = true; }
+  }
+  var loaded = false;                                                   // connected, but Esri does not answer
+  esri.on("tileload", function () { loaded = true; });
+  esri.on("tileerror", function () { if (!loaded && map.hasLayer(esri)) { background("none"); } });
+  background(first);
   $("efm-layers").addEventListener("change", function (e) {
     var t = e.target;
-    if (t.name === "efm-base") {
-      var box = $("efm-layers").querySelector("input[data-i='0']");      // the run's picture would hide the Esri imagery
-      if (t.value === "esri") { esri.addTo(map); esri.bringToBack(); map.removeLayer(picture); box.checked = false; }
-      else { map.removeLayer(esri); picture.addTo(map); picture.eachLayer(function (l) { l.bringToBack(); }); box.checked = true; }
-      return;
-    }
+    if (t.name === "efm-base") { background(t.value); return; }
     var layer = overlays[Number(t.dataset.i)][1];
     if (t.checked) { layer.addTo(map); if (layer === picture) { picture.eachLayer(function (l) { l.bringToBack(); }); } } else { map.removeLayer(layer); }
   });
