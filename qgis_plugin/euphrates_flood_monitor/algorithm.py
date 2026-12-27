@@ -25,9 +25,10 @@ METHOD_LABELS = ["Turbid-aware (default) | الافتراضي: يلتقط الم
 STRETCH_MODES = ["Pick two points on the Euphrates (click them on the map) | اختر نقطتين على النهر",
                  "Draw the study area: a rectangle or a polygon over the river | ارسم منطقة الدراسة: مستطيل أو مضلع فوق النهر"]
 BASELINE_SOURCES = ["auto", "reference", "download"]
-SENSORS = ["s2", "s1"]
+SENSORS = ["s2", "s1", "auto"]
 SENSOR_LABELS = ["Sentinel-2: optical picture, blocked by clouds | بصري: تحجبه الغيوم",
-                 "Sentinel-1: radar, sees through clouds | رادار: يرى خلال الغيوم"]
+                 "Sentinel-1: radar, sees through clouds | رادار: يرى خلال الغيوم",
+                 "Automatic: Sentinel-2 first, radar when clouds would hide the water | تلقائي: البصري أولاً"]
 BASELINE_LABELS = ["Automatic: stored August reference if it fits, else download | تلقائي: المرجع المخزّن (آب)، وإلا تنزيل",
                    "Stored August reference only (fast) | المرجع المخزّن فقط (سريع)", "Download the baseline dates below (slower) | تنزيل صور فترة المقارنة (أبطأ)"]
 MAX_EVENT_DAYS, MAX_STRETCH_KM = 31, 40
@@ -335,7 +336,7 @@ class FloodChangeAlgorithm(QgsProcessingAlgorithm):
                 return False, self.tr("Baseline start date is after the baseline end date.")
             if d(self.B0) <= d(self.E1) and d(self.E0) <= d(self.B1):
                 return False, self.tr("The downloaded baseline period overlaps the inundation period. | فترة المقارنة تتداخل مع فترة الغمر.")
-        if SENSORS[self.parameterAsEnum(parameters, self.SENSOR, context)] == "s1" and self.parameterAsEnum(parameters, self.BASESRC, context) != 2:
+        if SENSORS[self.parameterAsEnum(parameters, self.SENSOR, context)] != "s2" and self.parameterAsEnum(parameters, self.BASESRC, context) != 2:
             if d(self.B0) <= d(self.E1) and d(self.E0) <= d(self.B1):
                 return False, self.tr("Radar needs comparison images outside the flood period: choose another comparison. | الرادار يحتاج صور مقارنة خارج فترة الغمر: اختر تاريخ مقارنة.")
         mode = self.parameterAsEnum(parameters, self.MODE, context)

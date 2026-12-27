@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from . import lang, theme
+from . import admin, overview, sources
 from .lang import T, english
 
 NAME, NAME_EN = "dashboard.html", "dashboard_en.html"
@@ -293,7 +294,8 @@ button.plain{border:0;background:none;padding:0;cursor:pointer;color:inherit;tex
 tr.go{cursor:pointer}tr.go:hover td{background:#f1f5f9}tr.partial td{color:#94a3b8}
 th[data-k]{cursor:pointer;white-space:nowrap}th[data-k]::after{content:" ⇅";opacity:.6;font-size:11px}
 .filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
-.filters input{font:inherit;border:1px solid #94a3b8;border-radius:8px;padding:4px 10px;min-width:240px}
+.filters input,.filters select{font:inherit;border:1px solid #94a3b8;border-radius:8px;padding:4px 10px;min-width:240px}
+.filters select{min-width:170px;background:#fff}
 .filters .lvl{border-color:#cbd5e1;color:#94a3b8}.filters .lvl.on{color:var(--c);border-color:var(--c);font-weight:700}
 .scroll{overflow:auto}
 .maplegend{display:flex;flex-wrap:wrap;gap:2px 14px;padding:4px 10px;font-size:12px;background:#fff;border-top:1px solid #cbd5e1}
@@ -331,8 +333,9 @@ TAB_JS = """
   var on = { high: true, medium: true, low: true };
   function filter() {
     var q = (document.getElementById("t-q").value || "").trim().toLowerCase(), n = 0;
+    var d = (document.getElementById("t-d") || {}).value || "";
     rows.forEach(function (r) {
-      var ok = on[r.dataset.level] && (!q || r.dataset.rank === q || r.textContent.toLowerCase().indexOf(q) >= 0);
+      var ok = on[r.dataset.level] && (!d || r.dataset.district === d) && (!q || r.dataset.rank === q || r.textContent.toLowerCase().indexOf(q) >= 0);
       r.hidden = !ok;
       if (ok) { n += 1; }
     });
@@ -340,6 +343,7 @@ TAB_JS = """
   }
   if (body) {
     document.getElementById("t-q").addEventListener("input", filter);
+    if (document.getElementById("t-d")) { document.getElementById("t-d").addEventListener("change", filter); }
     Array.prototype.forEach.call(document.querySelectorAll(".filters .lvl"), function (b) {
       b.addEventListener("click", function () { on[b.dataset.l] = !on[b.dataset.l]; b.classList.toggle("on", on[b.dataset.l]); filter(); });
     });
@@ -367,6 +371,7 @@ TAB_JS = """
   document.addEventListener("click", function (e) {
     var go = e.target.closest("[data-go]"), sec = e.target.closest("[data-from]"), lvl = e.target.closest("[data-level-go]");
     if (go && window.efmGo) { window.efmGo(Number(go.dataset.go)); }
+    else if (e.target.closest("[data-show]")) { show(e.target.closest("[data-show]").dataset.show); }
     else if (sec && window.efmSection) { window.efmSection(Number(sec.dataset.from), Number(sec.dataset.to)); }
     else if (lvl && body) {
       Object.keys(on).forEach(function (k) { on[k] = k === lvl.dataset.levelGo; });
@@ -403,7 +408,7 @@ def _levels_section(sites: list) -> str:
     for s in sites:
         sure[s["confidence"]] = sure.get(s["confidence"], 0) + 1
     confidence = "".join(f"<tr><td>{_e(k)}</td><td>{_ltr(str(v))}</td></tr>" for k, v in sorted(sure.items(), key=lambda kv: -kv[1]))
-    return (f'<section class="c6"><h2>{T("المواقع حسب الدرجة (انقر الدرجة لتشوف مواقعها)", "Places by level (click a level to list them)")}</h2>'
+    return (f'<section class="c6"><h2>{overview.icon("layers")}{T("المواقع حسب الدرجة (انقر الدرجة لتشوف مواقعها)", "Places by level (click a level to list them)")}</h2>'
             f'<table><thead><tr><th>{T("الدرجة", "Level")}</th><th>{T("العدد", "Count")}</th><th>{T("دونم", "Dunam")}</th></tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table>'
             f'<table><thead><tr><th>{T("مدى الثقة بالقراءة", "How sure the reading is")}</th><th>{T("عدد المواقع", "Places")}</th></tr></thead>'
@@ -419,7 +424,7 @@ def _first_places(sites: list, live: bool) -> str:
         km, area = f"{s['km']:.1f}", f"{s['area_dunam']:.0f}"
         body.append(f'<tr><td>{s["rank"]}</td><td>{_mark(s["level"])}</td><td>{_ltr(km)}</td><td>{_ltr(area)}</td>'
                     f'<td>{_e(T("، ", ", ").join(s["reasons"]))}</td>{button}</tr>')
-    return (f'<section class="c6"><h2>{T("أول خمسة للكشف", "The first five to check")}</h2><div class="scroll"><table><thead><tr><th>#</th><th>{T("الدرجة", "Level")}</th>'
+    return (f'<section class="c6"><h2>{overview.icon("pin")}{T("أول خمسة للكشف", "The first five to check")}</h2><div class="scroll"><table><thead><tr><th>#</th><th>{T("الدرجة", "Level")}</th>'
             f'<th>{T("كم", "km")}</th><th>{T("دونم", "Dunam")}</th><th>{T("السبب", "Reason")}</th>{"<th></th>" if live else ""}</tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table></div></section>')
 
@@ -430,24 +435,28 @@ def _places_view(data: dict) -> str:
     chips = "".join(f'<button type="button" class="lvl on" data-l="{k}" style="--c:{SHAPE[k][0]}">{SHAPE[k][1]} {T(SHAPE[k][2], SHAPE[k][3])}</button>' for k in SHAPE)
     body = []
     order = {"high": 0, "medium": 1, "low": 2}
+    district_key = "district_en" if english() else "district_ar"
+    names = sorted({s.get(district_key, "") for s in sites} - {""})
+    districts = (f'<select id="t-d"><option value="">{T("كل الأقضية", "All districts")}</option>' +
+                 "".join(f'<option value="{_e(n)}">{_e(n)} ({sum(1 for s in sites if s.get(district_key) == n)})</option>' for n in names) + "</select>") if names else ""
     for s in sites:
         farm = s.get("farm_dunam") or 0.0
         km, area, at, farmed = f"{s['km']:.1f}", f"{s['area_dunam']:.1f}", f"{s['lat']:.5f}, {s['lon']:.5f}", f"{farm:.1f}"
-        body.append(f'<tr class="go" data-go="{s["rank"]}" data-rank="{s["rank"]}" data-level="{s["level"]}">'
+        body.append(f'<tr class="go" data-go="{s["rank"]}" data-rank="{s["rank"]}" data-level="{s["level"]}" data-district="{_e(s.get(district_key, ""))}">'
                     f'<td data-s="{s["rank"]}">{s["rank"]}</td><td data-s="{order[s["level"]]}">{_mark(s["level"])}</td>'
-                    f'<td data-s="{s["km"]}">{_ltr(km)}</td><td data-s="{s["area_dunam"]}">{_ltr(area)}</td><td data-s="{farm}">{_ltr(farmed)}</td>'
+                    f'<td data-s="{s["km"]}">{_ltr(km)}</td><td>{_e(admin.place(s, english()) or "-")}</td><td data-s="{s["area_dunam"]}">{_ltr(area)}</td><td data-s="{farm}">{_ltr(farmed)}</td>'
                     f'<td>{_e(T("، ", ", ").join(s["reasons"]))}</td><td>{_e(s["confidence"])}'
                     f'<div class="muted">{_e(T("، ", ", ").join(s["confidence_reasons"]))}</div></td><td>{_ltr(at)}</td></tr>')
-    head = (("#", True), (T("الدرجة", "Level"), True), (T("الكيلومتر", "km"), True), (T("دونم", "Dunam"), True), (T("زراعة وأشجار (دونم)", "Crops and trees (dunam)"), True),
+    head = (("#", True), (T("الدرجة", "Level"), True), (T("الكيلومتر", "km"), True), (T("القضاء، الناحية", "District, sub-district"), False), (T("دونم", "Dunam"), True), (T("زراعة وأشجار (دونم)", "Crops and trees (dunam)"), True),
             (T("السبب", "Reason"), False), (T("الثقة", "Confidence"), False), (T("الإحداثيات", "Coordinates"), False))
     ths = "".join(f'<th data-k="1">{h}</th>' if k else f"<th>{h}</th>" for h, k in head)
     rules = "".join(f"<li>{_e(n)}</li>" for n in data.get("notes") or [])
-    return (f'<section class="c6"><h2>{T("كل المواقع (انقر السطر ليفتح على الخارطة)", "All places (click a row to open it on the map)")}</h2>'
-            f'<div class="filters"><input id="t-q" type="search" placeholder="{T("ابحث برقم الموقع أو السبب", "Search by place number or reason")}">{chips}'
+    return (f'<section class="c6"><h2>{overview.icon("list")}{T("كل المواقع (انقر السطر ليفتح على الخارطة)", "All places (click a row to open it on the map)")}</h2>'
+            f'<div class="filters"><input id="t-q" type="search" placeholder="{T("ابحث برقم الموقع أو السبب", "Search by place number or reason")}">{districts}{chips}'
             f'<bdi id="t-n" class="muted"></bdi><span style="flex:1"></span><button type="button" id="t-kmz">{T("صدّر المعروض KMZ", "Export what is listed (KMZ)")}</button>'
             f'<a class="btn" href="../tables/priority_sites.csv">{T("الجدول CSV", "Table (CSV)")}</a></div>'
             f'<div class="scroll"><table><thead><tr>{ths}</tr></thead><tbody id="t-places">{"".join(body)}</tbody></table></div>'
-            f'<ul class="muted">{rules}</ul></section>')
+            f'<ul class="muted">{rules}</ul><p class="muted">{_e(admin.credit())}</p></section>')
 
 
 def _change_line(run_dir: Path, sites: list, dunam: float) -> str:
@@ -463,6 +472,15 @@ def _change_line(run_dir: Path, sites: list, dunam: float) -> str:
         return ""
 
 
+def _river_line(run_dir: Path, cfg: dict) -> list:
+    try:
+        from . import webmap
+        return webmap._river(run_dir, cfg)[0]
+    except Exception as e:
+        print(f"dashboard: no overview drawing ({e})", file=sys.stderr)
+        return []
+
+
 def _build(run_dir: Path) -> Path:
     s = _json(run_dir / "report" / ("summary_en.json" if english() else "summary.json"))
     cfg = _json(run_dir / "config.json")
@@ -476,8 +494,9 @@ def _build(run_dir: Path) -> Path:
     if english() and places:
         from . import priority
         places = priority.translated(places, cfg.get("sensor") == "s1")
-    sites = places.get("sites") or []
+    sites = admin.fill(places.get("sites") or [])
     live = _web_map(run_dir, cfg, places, review)
+    info = sources.describe(cfg, sources.used_dates(run_dir))
 
     # ---- the figures at the top
     new = _pick(total, "newly_inundated_area_km2_filled", "newly_inundated_area_km2")
@@ -504,7 +523,9 @@ def _build(run_dir: Path) -> Path:
     if missed:
         gap_km = f"{sum(_num(r.get('actual_length_km')) or 0 for r in missed):.0f}"
         tiles.append((T(f"{gap_km} كم", f"{gap_km} km"), T("لم تُرصد وهي خارج الحساب", "Not observed, not counted"), ""))
-    tiles_html = "".join(f'<div class="tile"><b><bdi>{v}</bdi></b><span>{c}</span>{f"<small>{n}</small>" if n else ""}</div>' for v, c, n in tiles)
+    marks = ["water"] + (["water"] if review.get("approved_m2") is not None else []) + (["pin", "farm"] if sites else []) + ["eye", "info"]
+    tiles_html = "".join(f'<div class="tile">{overview.icon(marks[min(i, len(marks) - 1)])}<b><bdi>{v}</bdi></b><span>{c}</span>{f"<small>{n}</small>" if n else ""}</div>'
+                         for i, (v, c, n) in enumerate(tiles))
 
     # ---- along the river
     values = [_pick(r, "newly_inundated_area_km2_filled", "newly_inundated_area_km2") for r in sections]
@@ -518,7 +539,7 @@ def _build(run_dir: Path) -> Path:
         go = f' class="go" data-from="{a}" data-to="{b}"' if live and a is not None and b is not None else ""
         body.append(f"<tr{go}><td>{name}</td><td>{cell}</td><td>{'-' if cov is None or r.get('status') != 'ok' else _ltr(f'{cov:.0f}%')}</td></tr>")
     hint = T("، انقر السطر ليفتح على الخارطة", ", click a row to open it on the map") if live else ""
-    along = (f'<section class="c3"><h2>{T("على طول النهر (كل قطاع)", "Along the river (each section)")}<span class="muted">{hint}</span></h2><table><thead><tr><th>{T("الكيلومتر", "km")}</th>'
+    along = (f'<section class="c3"><h2>{overview.icon("river")}{T("على طول النهر (كل قطاع)", "Along the river (each section)")}<span class="muted">{hint}</span></h2><table><thead><tr><th>{T("الكيلومتر", "km")}</th>'
              f'<th>{T("غمر جديد (كم²)", "New inundation (km²)")}</th><th>{T("الرصد", "Observed")}</th></tr></thead><tbody>' + "".join(body) + "</tbody></table></section>")
 
     # ---- by date (the report's own table; the last row is the merged result)
@@ -531,7 +552,7 @@ def _build(run_dir: Path) -> Path:
                     for r, v in zip(dates, vals))
     faded = (f'<p class="muted">{T("الأسطر الباهتة: ذلك التاريخ رصد أقل من نصف المنطقة، فلا تُقارن مساحته.", "Faded rows: that date saw less than half of the area, so its figure is not compared.")}</p>'
              if any(little(r) for r in dates) else "")
-    by_date = ("" if not dates else f'<section class="c2"><h2>{T("حسب التاريخ", "By date")}</h2><table><thead><tr>' +
+    by_date = ("" if not dates else f'<section class="c2"><h2>{overview.icon("calendar")}{T("حسب التاريخ", "By date")}</h2><table><thead><tr>' +
                "".join(f"<th>{_e(h)}</th>" for h in head) + f"</tr></thead><tbody>{drows}</tbody></table>{faded}</section>")
 
     # ---- the still picture: on screen only when there is no live map, always on paper
@@ -539,11 +560,11 @@ def _build(run_dir: Path) -> Path:
     picture = _image(approved_map if review and approved_map.exists() else run_dir / "report" / "map_flood.png")
     legend = "".join(f'<span><i style="background:{_e(c)}"></i>{_e(t)}</span>' for t, c in s.get("legend") or [])
     still = "c1 paper" if live else "c1"
-    map_html = f'<section class="{still}"><h2>{T("الخريطة", "Map")}</h2>{picture}<div class="legend">{legend}</div></section>' if picture else ""
+    map_html = f'<section class="{still}"><h2>{overview.icon("map")}{T("الخريطة", "Map")}</h2>{picture}<div class="legend">{legend}</div></section>' if picture else ""
 
     # ---- the facts of the run, the discharge figures the user typed among them
     facts = "".join(f"<dt>{_e(k)}</dt><dd>{_e(v)}</dd>" for k, v in s.get("meta") or [])
-    facts_html = f'<section class="c4"><h2>{T("معلومات التشغيل", "Run information")}</h2><dl>{facts}</dl></section>'
+    facts_html = f'<section class="c4"><h2>{overview.icon("info")}{T("معلومات التشغيل", "Run information")}</h2><dl>{facts}</dl></section>'
     notes = "".join(f"<li>{_e(n)}</li>" for n in s.get("notes") or [])
 
     # ---- the bar with the tabs and the files (relative links, so the run folder can be moved)
@@ -566,12 +587,15 @@ def _build(run_dir: Path) -> Path:
         tabs.append(("places", T("استكشاف المواقع", "Explore places")))
     if live:
         tabs.append(("map", T("الخارطة", "Map")))
-    tab_html = "".join(f'<button type="button" class="tab" data-v="{k}">{t}</button>' for k, t in tabs)
+    marks = {"stats": "layers", "places": "list", "map": "map"}
+    tab_html = "".join(f'<button type="button" class="tab" data-v="{k}">{overview.icon(marks[k])}{t}</button>' for k, t in tabs)
 
     warn = f'<div class="warn">{_e(s["warning"])}</div>' if s.get("warning") else ""
     change = _change_line(run_dir, sites, shown_km2 * 400)
     change_html = f'<div class="change">{_e(change)}</div>' if change else ""
-    stats = (f'{warn}<div class="tiles">{tiles_html}</div>{change_html}'
+    river = _river_line(run_dir, cfg) if sites else []
+    drawing = overview.overview_map(sites, river, bool(live)) if sites else ""
+    stats = (f'{warn}<div class="tiles">{tiles_html}</div>{change_html}{drawing}{overview.images_section(info)}'
              f'<div class="cols"><div>{_levels_section(sites)}{along}{map_html}</div><div>{_first_places(sites, bool(live))}{by_date}{facts_html}</div></div>'
              f'{_runs_table(run_dir)}'
              f'<section class="c5"><h2>{T("ملاحظات", "Notes")}</h2><ul>{notes}</ul></section>'
@@ -589,10 +613,10 @@ def _build(run_dir: Path) -> Path:
     page = f"""<!doctype html>
 <html lang="{'en' if english() else 'ar'}" dir="{'ltr' if english() else 'rtl'}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{_e(s.get('title', T('داشبورد الغمر', 'Inundation dashboard')))}</title><style>{_css()}{TAB_CSS}</style></head>
+<title>{_e(s.get('title', T('داشبورد الغمر', 'Inundation dashboard')))}</title><style>{_css()}{TAB_CSS}{overview.CSS}</style></head>
 <body>
 <header>{theme.logos_html()}<h1>{_e(s.get('title', ''))}</h1><p>{_e(s.get('subtitle', ''))}</p>
-<p>{_satellite(cfg.get('sensor', 's2'))} · {T("تقدير من صور الأقمار، غير متحقق ميدانياً", "Estimated from satellite images, not field-verified")}</p>{_radar_note(run_dir, cfg)}</header>
+<p>{_e(info["satellite_line"])} · {T("صور الغمر:", "Inundation images:")} {_e(info["event_dates"])} · {T("تقدير من صور الأقمار، غير متحقق ميدانياً", "Estimated from satellite images, not field-verified")}</p>{_radar_note(run_dir, cfg)}</header>
 <nav class="tabbar">{tab_html}<span class="sp"></span>{''.join(links)}<button type="button" onclick="window.print()">{T("اطبع الصفحة", "Print this page")}</button></nav>
 <main class="view" id="v-stats">{stats}</main>
 {places_view}

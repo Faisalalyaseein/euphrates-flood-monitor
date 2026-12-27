@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from . import __version__
+from . import sources
 from . import water as W
 from .lang import T, english
 
@@ -129,7 +130,7 @@ def chart_dates(folder: Path, extras: dict) -> dict:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     out = {}
-    rows = extras["by_date"]
+    rows = [r for r in extras["by_date"] if r["observed_pct"] >= FAIR_PCT]     # a date that saw little is not a low bar
     if rows:
         fig, ax = plt.subplots(figsize=(7.2, 3.1))
         x = np.arange(len(rows))
@@ -140,14 +141,11 @@ def chart_dates(folder: Path, extras: dict) -> dict:
         for i, r in enumerate(rows):
             ax.text(i - 0.17, r["new_km2"], _f(r["new_km2"]), ha="center", va="bottom", fontsize=7)
             ax.text(i + 0.17, r["event_water_km2"], _f(r["event_water_km2"]), ha="center", va="bottom", fontsize=7, color="#245")
-        ax.set_xticks(x); ax.set_xticklabels([r["date"] for r in rows], fontsize=8); ax.set_xlim(-0.7, len(rows) - 0.3)
+        ax.set_xticks(x); ax.set_xticklabels([f"{r['date']}\n{r['observed_pct']:.0f}%" for r in rows], fontsize=8); ax.set_xlim(-0.7, len(rows) - 0.3)
         ax.set_ylabel("km²", fontsize=8); ax.tick_params(axis="y", labelsize=7)
         ax.set_ylim(0, max([bw] + [r["event_water_km2"] for r in rows] + [r["new_km2"] for r in rows] + [0.1]) * 1.18)
-        ax2 = ax.twinx()
-        ax2.plot(x, [r["observed_pct"] for r in rows], "o-", color="#555", lw=1, ms=4)
-        ax2.set_ylim(0, 105); ax2.set_ylabel("%", fontsize=8); ax2.tick_params(labelsize=7)
-        for s in ("top",):
-            ax.spines[s].set_visible(False); ax2.spines[s].set_visible(False)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
         fig.tight_layout(pad=0.4)
         fig.savefig(folder / "chart_dates.png", dpi=200); plt.close(fig)
         out["chart_dates"] = str(folder / "chart_dates.png")
@@ -173,10 +171,10 @@ def chart_sections(folder: Path, tab) -> dict:
     for r in tab[(tab.segment_id != "CORRIDOR") & (tab.status != "ok")].itertuples():          # not observed: grey, not zero
         ax.axvspan(r.start_chainage_km, r.end_chainage_km, color=COL["missed"], alpha=0.45, lw=0)
     ax.set_xlabel("km", fontsize=8); ax.set_ylabel("km²", fontsize=8); ax.tick_params(labelsize=7)
-    ax2 = ax.twinx()
-    ax2.plot(x + 5, q, ".-", color="#555", lw=0.8, ms=3); ax2.set_ylim(0, 105); ax2.set_ylabel("%", fontsize=8); ax2.tick_params(labelsize=7)
-    for a_ in (ax, ax2):
-        a_.spines["top"].set_visible(False)
+    for xi, yi, qi in zip(x + 5, y, q):                       # a section seen only in part says so; no second axis
+        if qi < 95:
+            ax.annotate(f"{qi:.0f}%", (xi, yi), textcoords="offset points", xytext=(0, 2), ha="center", fontsize=6, color="#555")
+    ax.spines["top"].set_visible(False); ax.spines["right"].set_visible(False)
     fig.tight_layout(pad=0.4)
     fig.savefig(folder / "chart_sections.png", dpi=200); plt.close(fig)
     return {"chart_sections": str(folder / "chart_sections.png")}
@@ -282,7 +280,7 @@ def _flow_rows(cfg) -> list:
 
 # ---------------------------------------------------------------- summary with Arabic text
 
-def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, seconds: float) -> dict:
+def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, seconds: float, run_dir=None) -> dict:
     c = tab[tab.segment_id == "CORRIDOR"].iloc[0]
     sec = tab[tab.segment_id != "CORRIDOR"]
     st, acc, val = extras["study"], extras["accuracy"], extras["validation"]
@@ -428,6 +426,20 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
         notes.insert(0, T(f"قطاعات لم تُرصد: {gap['n']} من {gap['n_all']} ({gap['where']}). السبب: {gap['reason']}. جرّب مدة أطول أو تاريخاً آخر.",
                           f"Sections not observed: {gap['n']} of {gap['n_all']} ({gap['where']}). Reason: {gap['reason']}. Try a longer period or another date."))
 
+    source_rows = []
+    info = sources.describe(cfg.to_dict(), sources.used_dates(run_dir)) if run_dir else None
+    if info:
+        source_rows = [(T("القمر الصناعي", "Satellite"), info["satellite_line"]),
+                       (T("تواريخ صور الغمر", "Inundation image dates"), info["event_dates"])]
+        offset = sources.river_offset_km(run_dir)
+        if offset is not None and a0 is not None:
+            start = L(f"{round(a0 + offset)}")
+            source_rows.append((T("موقع المقطع على النهر", "Where on the river"),
+                                T(f"يبدأ عند الكيلومتر {start} تقريباً؛ أرقام الكيلومتر هنا محسوبة من نقطة بدايته",
+                                  f"starts near river km {start}; kilometres here count from that start")))
+        if info["full"]:
+            notes.insert(0, info["full"])
+
     summary = {
         "generated": datetime.now().strftime("%Y-%m-%d %H:%M"), "engine_version": __version__, "runtime_s": seconds,
         "lang": "en" if english() else "ar",
@@ -437,7 +449,7 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
         "meta": [(T("منطقة الدراسة", "Study area"), where), (T("طول المقطع", "Length"), T(f"{_f(float(sec.actual_length_km.sum()), 1)} كم", f"{_f(float(sec.actual_length_km.sum()), 1)} km")),
                  (T("فترة الغمر", "Inundation period"), T(f"{L(cfg.event[0])} إلى {L(cfg.event[1])}", f"{cfg.event[0]} to {cfg.event[1]}")), (T("المقارنة مع", "Compared with"), base_txt),
                  (T("أفضل تاريخ رصداً", "Best observed date"), T(f"{L(best['date'])} (تغطية {best['comparable_pct']:.0f}٪)", f"{best['date']} (coverage {best['comparable_pct']:.0f}%)") if best else "-")]
-                + _flow_rows(cfg) + ([(T("نوع الصور", "Image type"), T("رادار " + L("Sentinel-1") + " (يرى خلال الغيوم)", "Sentinel-1 radar (sees through clouds)"))] if radar else []),
+                + source_rows + _flow_rows(cfg),
         "kpis": [(T("المساحة المغمورة حديثاً", "Newly inundated area"), T(f"{_f(new_km2)} كم²", f"{_f(new_km2)} km²")), (T("بالدونم", "In dunam"), f"{new_du:,.0f}"),
                  (T("من المساحة المحلَّلة", "Of the analysed area"), f"{_f(pct, 1)}" + T("٪", "%")),
                  (T("نسبة الرصد الواضح", "Clearly observed") if gap is None else T("الرصد في الجزء المحسوب", "Observed, counted part"),
@@ -447,11 +459,12 @@ def build_summary(cfg, tab, extras: dict, prov: dict, msgs: list, images: dict, 
                    (T("انحسار الماء", "Water receded"), COL["rec"]), (T("مستبعد (أرض عالية/عمران)", "Excluded (high or built-up)"), COL["excl"]),
                    (T("حدود منطقة الدراسة", "Study area") if st["given"] else T("خط النهر", "River line"), COL["aoi"] if st["given"] else "#14289f")],
         "date_table_head": [T("التاريخ", "Date"), T("غمر جديد (كم²)", "New inundation (km²)"), T("مياه الغمر الكلية (كم²)", "All water (km²)"), T("نسبة الرصد٪", "Observed %")],
-        "date_table": [[L(r["date"]), _f(r["new_km2"]), _f(r["event_water_km2"]), f"{r['observed_pct']:.0f}"] for r in rows]
+        "date_table": [[L(r["date"]), _f(r["new_km2"]) if r["observed_pct"] >= FAIR_PCT else "-",
+                        _f(r["event_water_km2"]) if r["observed_pct"] >= FAIR_PCT else "-", f"{r['observed_pct']:.0f}"] for r in rows]
                       + [[T("النتيجة النهائية (دمج التواريخ)", "Final result (dates merged)"), _f(new_km2), "-", f"{acc['valid_coverage_pct']:.0f}"]],
         "baseline_water_km2": st["baseline_water_km2"],
-        "chart_note": T("العمودان: الأحمر البرتقالي = غمر جديد، الأزرق الفاتح = مياه الغمر الكلية. الخط المتقطع = مساحة مياه المرجع. النقاط الرمادية = نسبة الرصد (٪، المحور الأيمن).",
-                        "Bars: orange = new inundation, light blue = all water. Dashed line = reference water area. Grey points = share observed (%, right axis)."),
+        "chart_note": T("البرتقالي = غمر جديد، الأزرق الفاتح = كل المياه (كم²). الخط المتقطع = مياه المرجع. تحت كل تاريخ نسبة ما رُصد من المنطقة. التاريخ الذي رصد أقل من نصفها لا يُرسم.",
+                        "Orange = new inundation, light blue = all water (km²). Dashed line = reference water. Under each date: the share of the area observed. A date that saw less than half of it is not drawn."),
         "accuracy_rows": acc_rows, "accuracy_note": acc_note,
         "top_head": [T("القطاع", "Section"), T("غمر جديد (كم²)", "New inundation (km²)"), T("الرصد", "Observed")], "top_rows": top_rows,
         "notes": notes, "images": images,
@@ -553,7 +566,7 @@ def write_report(cfg, run_dir: Path, tab, extras, prov, msgs, arr, rgb, ggrid, a
     images = make_figures(folder, extras, arr, rgb, ggrid, aoi_geom, route_geom, missed)
     _keep_inputs(folder, extras, msgs, seconds)
     places = _priority(cfg, run_dir, msgs)
-    s = _legend_missed(build_summary(cfg, tab, extras, prov, msgs, images, seconds))
+    s = _legend_missed(build_summary(cfg, tab, extras, prov, msgs, images, seconds, run_dir))
     if places:
         s["priority"] = places
     (folder / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
@@ -571,7 +584,7 @@ def write_report_long(cfg, run_dir: Path, tab, extras, msgs, gpkg: Path, seconds
     images.update(chart_sections(folder, tab))
     _keep_inputs(folder, extras, msgs, seconds)
     places = _priority(cfg, run_dir, msgs)
-    s = _legend_missed(build_summary(cfg, tab, extras, {}, msgs, images, seconds))
+    s = _legend_missed(build_summary(cfg, tab, extras, {}, msgs, images, seconds, run_dir))
     if places:
         s["priority"] = places
     (folder / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=2, default=str), encoding="utf-8")

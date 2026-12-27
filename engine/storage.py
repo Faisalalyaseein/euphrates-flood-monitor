@@ -103,7 +103,7 @@ def result_name(out_dir, event: tuple, sensor: str, km: tuple = None) -> str:
     base = f"flood_{event[0].replace('-', '')}_{event[1].replace('-', '')}"
     if km:
         base += f"_km{round(min(km))}-{round(max(km))}"
-    base += "_radar" if sensor == "s1" else "_optical"
+    base += {"s1": "_radar", "s2": "_optical"}.get(sensor, "_auto")
     name, n = base, 1
     while (Path(out_dir) / name).exists() or (Path(out_dir) / TMP / f"{name}_request.json").exists():
         n += 1

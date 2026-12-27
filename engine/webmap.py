@@ -20,6 +20,7 @@ import shapely
 from shapely.geometry import mapping
 from shapely.ops import linemerge, substring, unary_union
 
+from . import admin
 from .lang import T, english
 
 gdal.UseExceptions()
@@ -150,8 +151,27 @@ def collect(run_dir: Path, cfg: dict, data: dict, reviewed: bool) -> dict:
     sites = [{k: s.get(k) for k in keep} for s in (data.get("sites") or [])]
     water = _polygons(vectors, "baseline_water", simplify=5.0)
     bounds = [[c[1], c[0]] for f in flood["features"] for c in _outer(f["geometry"])]
-    return {"flood": flood, "water": water, "river": river, "missed": missed, "sites": sites,
+    districts = _districts(river)
+    return {"flood": flood, "water": water, "river": river, "missed": missed, "sites": sites, "districts": districts,
             "tiles": picture_tiles(run_dir / "rasters" / "truecolor_event.tif"), "bounds": bounds or river}
+
+
+def _districts(river: list) -> dict:
+    """District outlines around the analysed river, with the name in the language of the page."""
+    out = {"type": "FeatureCollection", "features": []}
+    if not river:
+        return out
+    ends = gpd.GeoSeries([shapely.Point(min(p[1] for p in river), min(p[0] for p in river)),
+                          shapely.Point(max(p[1] for p in river), max(p[0] for p in river))], crs=LL).to_crs(UTM)
+    a, b = ends.iloc[0], ends.iloc[1]
+    found = admin.outlines("districts", (a.x - 8000, a.y - 8000, b.x + 8000, b.y + 8000), 120.0)
+    if found is None:
+        return out
+    for _, row in found.to_crs(LL).iterrows():
+        geo = mapping(row.geometry)
+        geo["coordinates"] = _round(geo["coordinates"])
+        out["features"].append({"type": "Feature", "geometry": geo, "properties": {"name": row.name_en if english() else row.name_ar}})
+    return out
 
 
 def _outer(g):
@@ -249,6 +269,7 @@ CSS = """
 .menu[hidden]{display:none}.menu button{display:block;min-width:0;font-size:13px;text-align:start}.menu button:disabled{opacity:.45;cursor:default}
 #efm-map{flex:1;min-height:420px;background:#e8edf3}
 .leaflet-container{font:13px/1.6 Cairo,"Segoe UI",Tahoma,sans-serif}
+.efm-district{background:rgba(17,24,39,.6);border:0;box-shadow:none;color:#fff;font-weight:700;padding:0 7px}.efm-district:before{display:none}
 .efm-mark{display:flex;align-items:center;justify-content:center;background:none;border:0}
 .efm-mark i{position:absolute;inset:1px;border:2px solid #fff;box-shadow:0 0 3px rgba(0,0,0,.6)}
 .efm-mark span{position:relative;color:#fff;font:700 11px/1 "Segoe UI",sans-serif}

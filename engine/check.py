@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from . import river as R, s1, s2
+from . import choose, river as R, s1, s2
 
 
 def stretch_line(req: dict, cfg, rcfg):
@@ -54,8 +54,20 @@ def dates_over(region, crs: str, start: date, end: date, cfg) -> list:
 def run(req: dict, cfg, rcfg) -> dict:
     line = stretch_line(req, cfg, rcfg)
     region = line.buffer(cfg.buffer_m)
-    out = {}
-    for name, window in (req.get("windows") or {}).items():
-        if window:
+    out, note = {}, None
+    windows = req.get("windows") or {}
+    if cfg.sensor == "auto" and windows.get("event"):              # both satellites are listed, with the one that would be used
+        note = choose.build(line, cfg.buffer_m, rcfg.crs, tuple(windows["event"]), "auto", cfg.s2)
+        cfg.sensor = note["chosen"]
+        sensor = cfg.sensor
+        for cfg.sensor in ("s2", "s1"):
+            out.setdefault("event", [])
+            out["event"] += dates_over(region, rcfg.crs, *(date.fromisoformat(x) for x in windows["event"]), cfg)
+        cfg.sensor = sensor
+    for name, window in windows.items():
+        if window and name not in out:
             out[name] = dates_over(region, rcfg.crs, date.fromisoformat(window[0]), date.fromisoformat(window[1]), cfg)
-    return {"type": "result", "status": "check", "length_km": line.length / 1000.0, "dates": out}
+    result = {"type": "result", "status": "check", "length_km": line.length / 1000.0, "dates": out}
+    if note:
+        result["chosen"], result["why"] = note["chosen"], [choose.sentence(note), choose.sentence(note, True)]
+    return result

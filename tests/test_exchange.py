@@ -81,3 +81,15 @@ def test_stored_map_is_judged_along_the_river():
     assert valid.mean() < 0.5 and REF.covers(valid, near)
     assert not REF.covers(np.zeros_like(near), near)     # a river outside the stored map
     assert not REF.covers(valid, np.zeros_like(near))
+
+
+def test_satellite_choice_prefers_optical_unless_it_would_miss_the_flood():
+    from engine import choose
+    opt = [{"date": "2026-12-08", "cloud_pct": 70.0, "cover_pct": 100.0}, {"date": "2026-12-11", "cloud_pct": 12.0, "cover_pct": 100.0}]
+    rad = [{"date": "2026-12-12"}, {"date": "2026-12-13"}]
+    assert choose.decide(opt, rad) == ("s1", "older")            # the clear picture is older than what radar saw
+    assert choose.decide(opt + [{"date": "2026-12-14", "cloud_pct": 3.0, "cover_pct": 100.0}], rad) == ("s2", "clear")
+    assert choose.decide(opt[:1], rad) == ("s1", "cloudy")
+    assert choose.decide(opt, []) == ("s2", "clear")
+    note = {"requested": "auto", "chosen": "s1", "code": "older", "optical": opt, "radar": rad}
+    assert "2026-12-11" in choose.sentence(note) and "older" in choose.sentence(note, True)

@@ -30,7 +30,11 @@
   });
   var river = L.polyline(D.river, { color: "#14289f", weight: 1.5, dashArray: "6 5", interactive: false });
   var missed = L.layerGroup(D.missed.map(function (l) { return L.polyline(l, { color: "#7e22ce", weight: 6, opacity: 0.8 }); }));
-  river.addTo(map); water.addTo(map); flood.addTo(map); missed.addTo(map);
+  var districts = L.geoJSON(D.districts, {
+    interactive: false, style: { color: "#ffffff", weight: 1.6, dashArray: "8 5", fill: false },
+    onEachFeature: function (f, layer) { layer.bindTooltip(f.properties.name, { permanent: true, direction: "center", className: "efm-district" }); }
+  });
+  river.addTo(map); water.addTo(map); flood.addTo(map); missed.addTo(map); districts.addTo(map);
 
   var markers = {}, places = L.layerGroup();
   D.sites.slice().reverse().forEach(function (s) {
@@ -158,7 +162,8 @@
     [T("الغمر الجديد", "New inundation"), flood, "#e65014"],
     [T("مياه المقارنة (قبل الغمر)", "Water before the inundation"), water, "#1f78b4"],
     [T("خط النهر", "River line"), river, "#14289f"],
-    [T("المواقع المرقّمة", "Numbered places"), places, "#b91c1c"]
+    [T("المواقع المرقّمة", "Numbered places"), places, "#b91c1c"],
+    [T("حدود الأقضية (تقريبية)", "District boundaries (approximate)"), districts, "#94a3b8"]
   ];
   if (D.missed.length) { overlays.push([T("ما انشاف (بلا صورة)", "Not observed (no image)"), missed, "#7e22ce"]); }
   var first = navigator.onLine === false ? "none" : "esri";          // the run's own picture is the fallback without internet

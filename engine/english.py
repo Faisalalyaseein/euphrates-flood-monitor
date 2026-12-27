@@ -63,7 +63,7 @@ def build(run_dir) -> dict:
     out = {"run_dir": str(run_dir), "approved_summary": ""}
     with lang.use("en"):
         msgs = list(kept.get("msgs") or [])
-        s = report_ar._legend_missed(report_ar.build_summary(cfg, tab, kept["extras"], {}, msgs, images, kept.get("seconds", 0)))
+        s = report_ar._legend_missed(report_ar.build_summary(cfg, tab, kept["extras"], {}, msgs, images, kept.get("seconds", 0), run_dir))
         s["generated"], s["engine_version"] = arabic.get("generated", s["generated"]), arabic.get("engine_version", s["engine_version"])
         checked = confirm.load(run_dir) if radar else None
         if checked:                                          # the same line the first page of the Arabic report carries

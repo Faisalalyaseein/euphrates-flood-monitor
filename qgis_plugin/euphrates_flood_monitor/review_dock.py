@@ -33,11 +33,12 @@ ORDER = {"far": 0, "added": 1, "kept": 2, "removed": 3}
 
 
 class _DrawPolygon(QgsMapTool):
-    """Left click adds a corner, right click finishes, Esc cancels."""
+    """Left click adds a corner, right click finishes. Esc, the cancel button or choosing any other tool throws away
+    what was half drawn: nothing unfinished stays on the map or in the file."""
 
-    def __init__(self, canvas, done):
+    def __init__(self, canvas, done, ended=None):
         super().__init__(canvas)
-        self.done, self.points = done, []
+        self.done, self.ended, self.points = done, ended, []
         self.band = QgsRubberBand(canvas, QgsWkbTypes.PolygonGeometry)
         self.band.setColor(QColor(22, 163, 74))
         self.band.setFillColor(QColor(22, 163, 74, 50))
@@ -45,10 +46,11 @@ class _DrawPolygon(QgsMapTool):
 
     def canvasReleaseEvent(self, e):
         if e.button() == Qt.RightButton:
-            pts, self.points = self.points, []
-            self.band.reset(QgsWkbTypes.PolygonGeometry)
+            pts = self.points
+            self.reset()
             if len(pts) >= 3:
                 self.done(QgsGeometry.fromPolygonXY([pts]))
+            self.finish(len(pts) >= 3)
             return
         self.points.append(QgsPointXY(self.toMapCoordinates(e.pos())))
         self._show(self.points)
@@ -59,8 +61,29 @@ class _DrawPolygon(QgsMapTool):
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape:
-            self.points = []
-            self.band.reset(QgsWkbTypes.PolygonGeometry)
+            self.reset()
+            self.finish(False)
+            e.ignore()
+        elif e.key() == Qt.Key_Backspace and self.points:          # take back the last corner
+            self.points.pop()
+            self._show(self.points) if self.points else self.reset()
+            e.ignore()
+
+    def deactivate(self):
+        half = bool(self.points)
+        self.reset()
+        super().deactivate()
+        if self.ended:
+            self.ended(False if half else None)
+
+    def finish(self, completed):
+        self.canvas().unsetMapTool(self)
+        if self.ended and not completed:
+            self.ended(False)
+
+    def reset(self):
+        self.points = []
+        self.band.reset(QgsWkbTypes.PolygonGeometry)
 
     def _show(self, pts):
         self.band.setToGeometry(QgsGeometry.fromPolygonXY([pts]), None)
@@ -138,6 +161,10 @@ class ReviewDock(QDockWidget):
         self.b_draw = QPushButton(T("ارسم مساحة غمر ناقصة", "Draw a missing area"))
         self.b_draw.clicked.connect(self._draw)
         v.addWidget(self.b_draw)
+        self.b_cancel = QPushButton(T("✕ ألغِ الرسم", "✕ Cancel drawing"))
+        self.b_cancel.clicked.connect(self.cancel_drawing)
+        self.b_cancel.setVisible(False)
+        v.addWidget(self.b_cancel)
 
         self.totals = QLabel()
         self.totals.setWordWrap(True)
@@ -355,6 +382,15 @@ class ReviewDock(QDockWidget):
         if not ids:
             self.status.setText(T("حدّد بقعة من الجدول أو من الخريطة أولاً.", "Select a patch in the table or on the map first."))
             return
+        layer = self.layer()
+        if layer is None:
+            return
+        area = f"{sum(f['area_m2'] for f in layer.getFeatures() if f.id() in ids) / DUNAM:,.1f}"
+        reason = self.reason.currentText()
+        if not self._ask(T("تأكيد الحذف", "Confirm removal"),
+                         T(f"تأكد: تحذف {len(ids)} بقعة ({area} دونم) بسبب «{reason}»؟", f"Are you sure? Remove {len(ids)} patches ({area} dunam) as «{reason}»?")):
+            self.status.setText(T("لم يُحذف شيء.", "Nothing was removed."))
+            return
         if self._set_status(ids, "removed", self.reason.currentData()):
             self.status.setText(T(f"حُذفت {len(ids)} بقعة. تكدر تسترجعها.", f"Removed {len(ids)} patches. You can restore them."))
 
@@ -390,9 +426,34 @@ class ReviewDock(QDockWidget):
 
     def _draw(self):
         if self.draw_tool is None:
-            self.draw_tool = _DrawPolygon(self.canvas, self.add_area)
+            self.draw_tool = _DrawPolygon(self.canvas, self._drawn, self._drawing_ended)
         self.canvas.setMapTool(self.draw_tool)
-        self.status.setText(T("انقر زوايا المساحة، ثم زر الفأرة الأيمن للإنهاء. Esc للإلغاء.", "Click the corners, then right-click to finish. Esc cancels."))
+        self.b_cancel.setVisible(True)
+        self.status.setText(T("انقر زوايا المساحة، ثم زر الفأرة الأيمن للإنهاء. Backspace يمسح آخر زاوية، وEsc يلغي.",
+                              "Click the corners, then right-click to finish. Backspace removes the last corner, Esc cancels."))
+
+    def cancel_drawing(self):
+        if self.draw_tool is not None:
+            self.draw_tool.reset()
+            self.canvas.unsetMapTool(self.draw_tool)
+        self._drawing_ended(False)
+
+    def _drawing_ended(self, completed):
+        self.b_cancel.setVisible(False)
+        if completed is False:
+            self.status.setText(T("أُلغي الرسم. لم يُضف شيء.", "Drawing cancelled. Nothing was added."))
+
+    def _drawn(self, map_geometry):
+        g = QgsGeometry(map_geometry)
+        layer = self.layer()
+        if layer is None:
+            return
+        g.transform(QgsCoordinateTransform(self.canvas.mapSettings().destinationCrs(), layer.crs(), QgsProject.instance()))
+        area = f"{g.area() / DUNAM:,.1f}"
+        if self._ask(T("إضافة مساحة", "Add an area"), T(f"تضيف المساحة المرسومة ({area} دونم) إلى الغمر؟", f"Add the drawn area ({area} dunam) to the inundation?")):
+            self.add_area(map_geometry)
+        else:
+            self.status.setText(T("لم تُضف المساحة.", "The area was not added."))
 
     def add_area(self, map_geometry):
         """map_geometry: a polygon in map coordinates, drawn by the reviewer."""
@@ -439,7 +500,17 @@ class ReviewDock(QDockWidget):
         self._engine({"review": "approve", "run_dir": str(self.run_dir), "reviewer": name, "far_m": self.far.value()}, self._approved)
 
     def _confirm(self, text):
-        return QMessageBox.question(self, T("اعتماد النتيجة", "Approve the result"), text, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+        return self._ask(T("اعتماد النتيجة", "Approve the result"), text)
+
+    def _ask(self, title, text):
+        """A yes or no question; «no» is the default, so Enter or closing the window changes nothing."""
+        box = QMessageBox(QMessageBox.Question, title, text, QMessageBox.Yes | QMessageBox.No, self)
+        box.setDefaultButton(QMessageBox.No)
+        box.setEscapeButton(QMessageBox.No)
+        box.setLayoutDirection(direction())
+        box.button(QMessageBox.Yes).setText(T("نعم", "Yes"))
+        box.button(QMessageBox.No).setText(T("لا", "No"))
+        return box.exec_() == QMessageBox.Yes
 
     def _approved(self, msg):
         self._enable(True)

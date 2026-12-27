@@ -24,6 +24,7 @@ from scipy import ndimage
 from shapely.geometry import Point
 from shapely.ops import linemerge, unary_union
 
+from . import admin
 from .lang import T, english
 
 gdal.UseExceptions()
@@ -351,6 +352,7 @@ def compute(run_dir, assets=None, rules=None) -> dict:
         site.update(judge(site, rules, radar))
         sites.append(site)
 
+    admin.fill(sites)
     sites.sort(key=lambda s: (LEVELS.index(s["level"]), -s["area_m2"]))
     if sites:
         geo = gpd.GeoSeries([Point(s["x"], s["y"]) for s in sites], crs=UTM).to_crs("EPSG:4326")
@@ -413,7 +415,7 @@ def _stretch(run_dir: Path):
 
 
 HEAD = ["الترتيب", "الدرجة", "السبب", "الثقة", "ملاحظات الثقة", "المساحة (دونم)", "المساحة (م²)", "الكيلومتر", "خط العرض",
-        "خط الطول", "البعد عن الأبنية (م)", "زراعة أو أشجار (دونم)", "تواريخ بقي فيها الماء", "منشآت قريبة"]
+        "خط الطول", "البعد عن الأبنية (م)", "زراعة أو أشجار (دونم)", "تواريخ بقي فيها الماء", "منشآت قريبة", "القضاء", "الناحية"]
 
 
 def _save(run_dir: Path, data: dict, sub: str) -> None:
@@ -428,13 +430,16 @@ def _save(run_dir: Path, data: dict, sub: str) -> None:
             for s in data["sites"]:
                 w.writerow([s["rank"], s["level_ar"], "؛ ".join(s["reasons"]), s["confidence"], "؛ ".join(s["confidence_reasons"]),
                             s["area_dunam"], s["area_m2"], s["km"], s["lat"], s["lon"], blank(s["builtup_m"]),
-                            blank(s["farm_dunam"]), blank(s["dates_wet"]), "؛ ".join(a["name"] for a in s["assets"])])
+                            blank(s["farm_dunam"]), blank(s["dates_wet"]), "؛ ".join(a["name"] for a in s["assets"]),
+                            s.get("district_ar", ""), s.get("sub_ar", "")])
     except OSError:
         pass                                                    # open in Excel: the json still holds the list
     gpkg = run_dir / "vectors" / "priority_sites.gpkg"
     gpkg.parent.mkdir(exist_ok=True)
     keys = ("rank", "level", "level_ar", "area_dunam", "km", "confidence")
+    admin.fill(data["sites"])
     frame = gpd.GeoDataFrame({k: [s[k] for s in data["sites"]] for k in keys} |
+                             {k: [s.get(k, "") for s in data["sites"]] for k in ("district_ar", "sub_ar")} |
                              {"reasons": ["؛ ".join(s["reasons"]) for s in data["sites"]]},
                              geometry=[Point(s["x"], s["y"]) for s in data["sites"]], crs=UTM)
     try:
@@ -467,7 +472,9 @@ def short_reasons(site: dict, n: int = 2) -> str:
 def for_report(data: dict) -> dict:
     """The part of the list that goes into the report's summary."""
     c = data["counts"]
-    rows = [[str(s["rank"]), f"{SYMBOL[s['level']]} {level_name(s['level'])}", f"{s['km']:.1f}", f"{s['area_dunam']:.1f}", short_reasons(s),
+    admin.fill(data["sites"])
+    where = lambda s: (s.get("district_en" if english() else "district_ar") or "")
+    rows = [[str(s["rank"]), f"{SYMBOL[s['level']]} {level_name(s['level'])}", f"{s['km']:.1f}" + (f"\n{where(s)}" if where(s) else ""), f"{s['area_dunam']:.1f}", short_reasons(s),
              s["confidence"], f"\u202a{s['lat']:.5f}, {s['lon']:.5f}\u202c"] for s in data["sites"][:TOP]]
     total = len(data["sites"])
     return {"title": T("المواقع التي تستحق الانتباه", "Places that deserve attention"), "counts": c,
@@ -476,7 +483,7 @@ def for_report(data: dict) -> dict:
                      + (T(f" يظهر هنا أول {TOP}، والقائمة الكاملة في tables/priority_sites.csv.",
                           f" The first {TOP} are shown; the full list is in tables/priority_sites.csv.") if total > TOP else ""))
             if total else T("لا توجد مساحات غمر جديدة.", "No new inundation."),
-            "head": ["#", T("الدرجة", "Level"), T("الكيلومتر", "km"), T("دونم", "Dunam"), T("السبب", "Reason"), T("الثقة", "Confidence"), T("الإحداثيات", "Coordinates")],
+            "head": ["#", T("الدرجة", "Level"), T("الكيلومتر / القضاء", "km / district"), T("دونم", "Dunam"), T("السبب", "Reason"), T("الثقة", "Confidence"), T("الإحداثيات", "Coordinates")],
             "rows": rows,
             "rules": rules_text(data["rules"]), "notes": data["notes"]}
 

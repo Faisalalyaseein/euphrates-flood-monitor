@@ -41,7 +41,7 @@ zp = out_dir / f"{NAME}-{ver}.zip"
 with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     add_tree(z, plug, "")
     add_tree(z, root / "engine", "engine")
-    for f in ("euphrates_osm.gpkg", "euphrates_iraq_route.gpkg", "priority_rules.json"):
+    for f in ("euphrates_osm.gpkg", "euphrates_iraq_route.gpkg", "priority_rules.json", "admin_boundaries.gpkg"):
         z.write(root / "data" / f, f"{NAME}/data/{f}")
     add_tree(z, root / "styles", "styles")
     ref = root / "reference"

@@ -17,6 +17,7 @@ from qgis.PyQt.QtGui import QColor, QDesktopServices
 from qgis.PyQt.QtWidgets import QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QLabel, QMessageBox, QRadioButton, QVBoxLayout
 
 from . import map_math
+from .boundaries import boundary_layers
 from .report_layout import _Builder, _font, logo_box
 from .map_math import nice_scale, nice_step
 
@@ -129,14 +130,14 @@ def north_arrow(b, x, y, k, rotation=0.0):
             size=9 * k, bold=True, align=Qt.AlignHCenter)
 
 
-def result_layers(run_dir, route_path=None):
+def result_layers(run_dir, route_path=None, approved_only=None):
     """The map's layers from top to bottom, and the legend that goes with them."""
     run_dir = Path(run_dir)
     vectors = run_dir / "vectors" / "flood_change.gpkg"
     if not vectors.exists():
         raise MapPrintError("لا توجد طبقات لهذه النتيجة (vectors/flood_change.gpkg).")
     approved = run_dir / "review" / "approved.gpkg"
-    reviewed = bool(_json(run_dir / "review" / "review.json"))
+    reviewed = bool(_json(run_dir / "review" / "review.json")) if approved_only is None else approved_only
     layers, legend = [], []
     river = _line_layer("خط النهر", [run_route(run_dir)],
                         {"line_color": "20,40,159,255", "line_width": "0.3", "line_style": "dash"})
@@ -166,6 +167,9 @@ def result_layers(run_dir, route_path=None):
             layers.append(layer)
             legend.insert(1, (label, colour))
     picture = run_dir / "rasters" / "truecolor_event.tif"
+    for layer in boundary_layers():                      # under the results, over the picture
+        layers.append(layer)
+    legend.append((f"الأقضية (تقريبية، OCHA 2019)", "#374151"))
     if picture.exists():
         back = QgsRasterLayer(str(picture), "صورة فترة الغمر")
         if back.isValid():
@@ -180,7 +184,7 @@ def extent_of(layers):
             return QgsRectangle(layer.extent())
     ext = QgsRectangle()
     for layer in layers:
-        if layer.name() != "خط النهر":
+        if layer.name() != "خط النهر" and "محافظات" not in layer.name() and "الأقضية" not in layer.name():
             ext.combineExtentWith(layer.extent())
     return ext
 

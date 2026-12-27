@@ -50,6 +50,49 @@ def _preview(req, rv, route, info, cfg, rcfg) -> int:
     return 0
 
 
+def _choose_satellite(cfg, rcfg, ids: list) -> None:
+    """Note which images exist over the stretch and, when asked for «auto», pick the satellite (Sentinel-2 first)."""
+    from shapely.ops import substring
+    from . import choose, river as R
+    requested = cfg.sensor
+    try:
+        line = R.load_route(cfg.route_path, cfg.route_layer, rcfg.crs)
+        first = ids.index(cfg.first_section) if cfg.first_section in ids else 0
+        last = ids.index(cfg.last_section) if cfg.last_section in ids else len(ids) - 1
+        step = cfg.section_km * 1000.0
+        line = substring(line, first * step, min((last + 1) * step, line.length))
+        cfg.sensor_note = choose.build(line, cfg.buffer_m, rcfg.crs, tuple(cfg.event), requested, cfg.s2)
+        cfg.sensor = cfg.sensor_note["chosen"]
+        _emit(type="progress", fraction=0.0, message=choose.sentence(cfg.sensor_note) + " | " + choose.sentence(cfg.sensor_note, True))
+    except Exception as e:                       # the run does not depend on the note
+        cfg.sensor = "s2" if requested == "auto" else requested
+        cfg.sensor_note = None
+        _emit(type="progress", fraction=0.0, message=f"WARNING: the list of images could not be read ({e}).")
+
+
+def _name_after_satellite(cfg) -> None:
+    """A run asked for «auto» was named «..._auto»: give the folder the name of the satellite that was chosen."""
+    if not cfg.run_name or "_auto" not in cfg.run_name:
+        return
+    from . import storage
+    old = Path(cfg.out_dir) / cfg.run_name
+    base = cfg.run_name.replace("_auto", "_radar" if cfg.sensor == "s1" else "_optical")
+    name, n = base, 1
+    while (Path(cfg.out_dir) / name).exists():
+        n += 1
+        name = f"{base}_{n}"
+    cfg.run_name = name
+    if not old.exists():
+        return
+    new = Path(cfg.out_dir) / name
+    old.rename(new)                                  # inputs exported from QGIS are already inside it
+    moved = lambda v: str(new) + v[len(str(old)):] if isinstance(v, str) and v.startswith(str(old)) else v
+    for field_ in ("route_path", "validation_path", "baseline_polygon"):
+        setattr(cfg, field_, moved(getattr(cfg, field_)))
+    for item in cfg.assets or []:
+        item["path"] = moved(item.get("path"))
+
+
 def main(argv) -> int:
     from . import guard
 
@@ -186,6 +229,9 @@ def main(argv) -> int:
             f"Baseline {cfg.baseline[0]} to {cfg.baseline[1]}, event {cfg.event[0]} to {cfg.event[1]}."))
         prog = lambda m, f: _emit(type="progress", message=m, fraction=f)
         monitor.connect(lambda event: _emit(type="state", **event))
+        monitor.stage("search")
+        _choose_satellite(cfg, rcfg, ids)
+        _name_after_satellite(cfg)
         if req.get("long", True):
             from . import long_run
             res = long_run.run_long(cfg, progress=prog)       # a short stretch is a normal run; a long one is run in parts

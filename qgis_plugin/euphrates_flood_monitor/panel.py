@@ -233,18 +233,21 @@ class InundationPanel(QDockWidget):
         row.addWidget(self.d1, 1)
         v.addLayout(row)
         v.addWidget(_note(T("الأداة تختار أنظف صورة داخل هذه المدة.", "The tool takes the clearest image inside this period.")))
+        self.r_auto = QRadioButton(T("تلقائي: البصري أولاً (مستحسن)", "Automatic: optical first (recommended)"))
         self.r_s2 = QRadioButton(T("صور بصرية (Sentinel-2)", "Optical images (Sentinel-2)"))
         self.r_s1 = QRadioButton(T("رادار للأيام الغائمة (Sentinel-1)", "Radar, for cloudy days (Sentinel-1)"))
-        self.r_s2.setChecked(True)
+        self.r_auto.setChecked(True)
         box = QWidget()                                  # own box: these two radios must not switch the comparison radios
         bv = QVBoxLayout(box)
         bv.setContentsMargins(0, 0, 0, 0)
+        bv.addWidget(self.r_auto)
         bv.addWidget(self.r_s2)
         bv.addWidget(self.r_s1)
         v.addWidget(box)
         self.sensor_note = _note("")
         v.addWidget(self.sensor_note)
-        self.r_s1.toggled.connect(self._sensor_changed)
+        for radio in (self.r_auto, self.r_s2, self.r_s1):
+            radio.toggled.connect(lambda on: self._sensor_changed() if on else None)
 
         self.compare_line = _note("")                 # always in view: what the week is compared with
         v.addWidget(self.compare_line)
@@ -258,7 +261,7 @@ class InundationPanel(QDockWidget):
         self.r_date = QRadioButton(T("تاريخ معين", "A chosen date"))
         # each pair has its own group: without it Qt treats all four radios of the panel as one set and the choices jam
         self.g_sensor, self.g_compare = QButtonGroup(self), QButtonGroup(self)
-        for group, pair in ((self.g_sensor, (self.r_s2, self.r_s1)), (self.g_compare, (self.r_ref, self.r_date))):
+        for group, pair in ((self.g_sensor, (self.r_auto, self.r_s2, self.r_s1)), (self.g_compare, (self.r_ref, self.r_date))):
             for radio in pair:
                 group.addButton(radio)
         self.r_ref.setChecked(True)
@@ -282,14 +285,14 @@ class InundationPanel(QDockWidget):
         self.b_check.clicked.connect(self.check_images)
         v.addWidget(self.b_check)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(self._headers(False))
+        self.table.setHorizontalHeaderLabels(self._headers("auto"))
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)     # the date must be readable
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setMinimumHeight(150)
         v.addWidget(self.table)
-        self.check_note = _note(self._cloud_note_for(False))
+        self.check_note = _note(self._cloud_note_for("auto"))
         v.addWidget(self.check_note)
 
         v.addWidget(_head(T("التصريف (اختياري)", "Discharge (optional)")))
@@ -470,7 +473,7 @@ class InundationPanel(QDockWidget):
             return
         keep = {"d0": self.d0.date(), "d1": self.d1.date(), "dc": self.dc.date(), "q_date": self.q_date.date(),
                 "release": self.q_release.value(), "syria": self.q_syria.value(), "source": self.q_source.text(),
-                "folder": self.folder.text(), "radar": self.radar(), "by_date": self.r_date.isChecked(),
+                "folder": self.folder.text(), "sensor": self.sensor(), "by_date": self.r_date.isChecked(),
                 "open": self.b_more.isChecked(), "lang": "ar" if language() == "en" else "en",
                 "pick": (self.dc_pick.currentText(), self.dc_pick.currentData())}
         set_language(keep["lang"])
@@ -480,7 +483,7 @@ class InundationPanel(QDockWidget):
         self._build()
         old.deleteLater()
         self.setWindowTitle(T("تحليل الغمر", "Inundation"))
-        (self.r_s1 if keep["radar"] else self.r_s2).setChecked(True)
+        {"auto": self.r_auto, "s2": self.r_s2, "s1": self.r_s1}[keep["sensor"]].setChecked(True)
         (self.r_date if keep["by_date"] else self.r_ref).setChecked(True)
         self.d0.setDate(keep["d0"])
         self.d1.setDate(keep["d1"])
@@ -523,12 +526,13 @@ class InundationPanel(QDockWidget):
             text = T("تم تحديد نقطة. حدّد النقطة الثانية على النهر.", "One point is set. Set the second point on the river.")
         self.area_note.setText(text)
 
-    def _headers(self, radar):
-        return [T("الفترة", "Period"), T("التاريخ", "Date"), T("المدار", "Orbit") if radar else T("الغيوم ٪", "Cloud %"), T("تغطية ٪", "Cover %")]
+    def _headers(self, sensor):
+        third = {"s1": T("المدار", "Orbit"), "s2": T("الغيوم ٪", "Cloud %")}.get(sensor, T("غيوم ٪ / مدار", "Cloud % / orbit"))
+        return [T("الفترة", "Period"), T("التاريخ", "Date"), third, T("تغطية ٪", "Cover %")]
 
     @staticmethod
-    def _cloud_note_for(radar):
-        return (T("الرادار لا تحجبه الغيوم. المدار رقم زاوية التصوير.", "Clouds do not block radar. The orbit number is the viewing angle.") if radar
+    def _cloud_note_for(sensor):
+        return (T("الرادار لا تحجبه الغيوم. المدار رقم زاوية التصوير.", "Clouds do not block radar. The orbit number is the viewing angle.") if sensor == "s1"
                 else T("الغيوم هي نسبة المشهد كله، لا منطقتك وحدها.", "Cloud is for the whole scene, not only your area."))
 
     @staticmethod
@@ -665,12 +669,16 @@ class InundationPanel(QDockWidget):
     def radar(self):
         return self.r_s1.isChecked()
 
-    def _sensor_changed(self, radar):
+    def sensor(self):
+        return "s1" if self.r_s1.isChecked() else "s2" if self.r_s2.isChecked() else "auto"
+
+    def _sensor_changed(self):
+        radar = self.radar()
         self.sensor_note.setText(T("الرادار يرى خلال الغيوم، لكنه قد يحسب الأرض الملساء ماءً. يُقارَن بصور من المدار نفسه؛ "
                                    "والأفضل «تاريخ معين» (من «المزيد») قريب قبل الغمر، وتُؤخذ معه الصورتان اللتان قبله.",
                                    "Radar sees through clouds but can read smooth ground as water. It is compared with images of the same orbit; "
                                    "a chosen date (under More) just before the inundation is best, taken with the two passes before it.") if radar else "")
-        self.table.setHorizontalHeaderLabels(self._headers(radar))
+        self.table.setHorizontalHeaderLabels(self._headers(self.sensor()))
         self._forget_check()
 
     def _compare_changed(self, chosen):
@@ -689,7 +697,7 @@ class InundationPanel(QDockWidget):
         self.check_note.setText(self._cloud_note())
 
     def _cloud_note(self):
-        return self._cloud_note_for(self.radar())
+        return self._cloud_note_for(self.sensor())
 
     @staticmethod
     def _iso(d):
@@ -719,7 +727,7 @@ class InundationPanel(QDockWidget):
     # ------------------------------------------------------------ check the images
     def check_request(self):
         req = {"check": True, "config": {"buffer_m": 1000.0, "event": [self._iso(self.d0.date()), self._iso(self.d1.date())],
-                                         "sensor": "s1" if self.radar() else "s2"},
+                                         "sensor": self.sensor()},
                "windows": {"event": [self._iso(self.d0.date()), self._iso(self.d1.date())]}, "river": None, "scope": {"mode": "whole"}}
         if self.r_date.isChecked():
             c = self.dc.date()
@@ -783,9 +791,9 @@ class InundationPanel(QDockWidget):
             detail = msg["message"] if msg else err[-300:]
             self.check_note.setText(T("فشل الفحص. تأكد من الإنترنت.\n", "The check failed. Is the internet on?\n") + detail)
             return
-        self.show_dates(msg["dates"])
+        self.show_dates(msg["dates"], msg.get("why"))
 
-    def show_dates(self, dates):
+    def show_dates(self, dates, why=None):
         rows = [(T("الغمر", "Week"), r) for r in dates.get("event", [])] + [(T("المقارنة", "Compare"), r) for r in dates.get("compare", [])]
         cloud = lambda r: r.get("cloud_pct") or 0.0          # radar passes have no cloud figure
         self.table.setRowCount(len(rows))
@@ -802,6 +810,8 @@ class InundationPanel(QDockWidget):
         if not ev:
             a, b = f"\u2066{self._iso(self.d0.date())}\u2069", f"\u2066{self._iso(self.d1.date())}\u2069"
             notes.append(T(f"لا توجد صور بين {a} و {b}. تأكد من السنة، أو وسّع المدة.", f"No images between {a} and {b}. Check the year, or widen the period."))
+        elif why:
+            notes.append(why[1] if language() == "en" else why[0])
         elif self.radar():
             notes.append(T(f"أسبوع الغمر: {len(ev)} مرور رادار.", f"Inundation week: {len(ev)} radar passes."))
         elif min(cloud(r) for r in ev) > CLOUDY:
@@ -813,7 +823,7 @@ class InundationPanel(QDockWidget):
             cmp_ = dates.get("compare", [])
             chosen = self.dc.date()
             for r in cmp_:
-                what = f"orbit {r.get('orbit')}" if self.radar() else f"cloud {r['cloud_pct']:.0f}%"
+                what = f"orbit {r.get('orbit')}" if r.get("cloud_pct") is None else f"cloud {r['cloud_pct']:.0f}%"
                 self.dc_pick.addItem(f"{r['date']}   ·   {what}", r["date"])
             if cmp_:
                 clear = [r for r in cmp_ if cloud(r) <= 20 and r["cover_pct"] >= 95] or [min(cmp_, key=cloud)]
@@ -830,7 +840,7 @@ class InundationPanel(QDockWidget):
             return QDateTime(d, QTime(0, 0))
         p = {F.E0: day(self.d0.date()), F.E1: day(self.d1.date()), F.OUT: self.folder.text().strip() or default_output_dir(),
              "OPEN_PDF": language() != "en",              # in English the panel opens the English report itself
-             F.SENSOR: 1 if self.radar() else 0}
+             F.SENSOR: {"s2": 0, "s1": 1, "auto": 2}[self.sensor()]}
         if self.q_release.value() or self.q_syria.value():
             if self.q_release.value():
                 p[F.RELEASE] = float(self.q_release.value())
@@ -981,11 +991,18 @@ class InundationPanel(QDockWidget):
             self.status.setText(T("النتائج محفوظة لكن تعذر إضافتها للخريطة: ", "The results are saved but could not be added to the map: ") + str(e))
         self.bar.setValue(100)
         self.status.setText(T("اكتمل.", "Done."))
-        self._radar_result = self._params.get(F.SENSOR) == 1
+        self._radar_result = self._used_radar(results.get(F.O_RUN))
         self.tabs.setCurrentIndex(1)                     # to the outputs
         self._show_result(results)
         if language() == "en" and results.get(F.O_RUN):
             self._english("pdf")                         # the run opened nothing: open the English report
+
+    def _used_radar(self, run_dir):
+        """Which satellite the run really used (with «automatic» the engine decides)."""
+        try:
+            return json.loads((Path(run_dir) / "config.json").read_text(encoding="utf-8")).get("sensor") == "s1"
+        except (OSError, ValueError, TypeError):
+            return self._params.get(F.SENSOR) == 1
 
     def _show_result(self, results):
         """The result tab of a finished run (also after a change of language)."""

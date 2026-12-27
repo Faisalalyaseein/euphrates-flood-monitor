@@ -67,7 +67,8 @@ class AnalysisConfig:
     masks: A.MaskConfig = field(default_factory=A.MaskConfig)
     cloud: s2.CloudMaskConfig = field(default_factory=s2.CloudMaskConfig)
     s2: s2.S2Config = field(default_factory=s2.S2Config)
-    sensor: str = "s2"                       # s2: Sentinel-2 (optical) | s1: Sentinel-1 (radar, through clouds)
+    sensor: str = "s2"                       # s2: Sentinel-2 (optical) | s1: Sentinel-1 (radar) | auto: decided before the run (engine/choose.py)
+    sensor_note: Optional[dict] = None       # the images of the period and why this satellite, for the report and the dashboard
     s1: S1.S1Config = field(default_factory=S1.S1Config)
     assets: Optional[list] = None            # own layers for the priority levels: [{"path", "layer", "name"}]
     priority: bool = True                    # work out which places deserve attention first

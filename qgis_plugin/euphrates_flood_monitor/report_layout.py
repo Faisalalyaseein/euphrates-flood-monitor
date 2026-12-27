@@ -5,13 +5,14 @@ opened, edited (swap a map picture, change a word) and exported again; it is als
 template file. Runs on the QGIS main thread only.
 """
 import json
+import math
 from pathlib import Path
 
 from qgis.core import (QgsFillSymbol, QgsLayoutExporter, QgsLayoutItem, QgsLayoutItemLabel, QgsLayoutItemPage, QgsLayoutItemPicture,
                        QgsLayoutItemShape, QgsLayoutPoint, QgsLayoutSize, QgsPrintLayout, QgsProject, QgsReadWriteContext,
                        QgsUnitTypes)
 from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QColor, QFont, QFontDatabase
+from qgis.PyQt.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF
 
 MM = QgsUnitTypes.LayoutMillimeters
 from .engine_loader import engine_root
@@ -53,6 +54,18 @@ def _font(size, bold=False):
     f = QFont(fam, int(size))
     f.setBold(bold)
     return f
+
+
+def text_height(text, width_mm, size, bold=False) -> float:
+    """Millimetres a wrapped text needs in a box of this width. Errs on the tall side."""
+    f = _font(size, bold)
+    f.setPixelSize(100)                                   # measure big, then scale: independent of the screen's DPI
+    metrics = QFontMetricsF(f)
+    mm_per_unit = int(size) * 0.3528 / 100.0
+    lines = 0
+    for paragraph in str(text).split("\n"):
+        lines += max(1, math.ceil(metrics.horizontalAdvance(paragraph) * mm_per_unit * 1.08 / max(width_mm, 1.0)))
+    return lines * int(size) * 0.3528 * 1.75
 
 
 class _Builder:
@@ -116,16 +129,18 @@ class _Builder:
         return y + 8.5
 
     def grid(self, x_right, y, widths, rows, page, header=True, row_h=5.6, size=8):
-        """Right-to-left table of labels: the first logical column is the right-most one."""
+        """Right-to-left table of labels: the first logical column is the right-most one. A row grows to fit its longest text."""
         for r, row in enumerate(rows):
             x = x_right
+            head = header and r == 0
+            height = max([row_h] + [text_height(str(cell), widths[c] - 2.4, size, head) + 1.0 for c, cell in enumerate(row)])
             for c, cell in enumerate(row):
                 w = widths[c]
                 x -= w
-                head = header and r == 0
-                self.label(str(cell), x, y + r * row_h, w, row_h, page, size=size, bold=head, frame=True, bg="#eef3f7" if head else None,
+                self.label(str(cell), x, y, w, height, page, size=size, bold=head, frame=True, bg="#eef3f7" if head else None,
                            valign=Qt.AlignVCenter, align=Qt.AlignRight if c == 0 else Qt.AlignCenter, margin=1.0)
-        return y + len(rows) * row_h + 2
+            y += height
+        return y + 2
 
 
 def _pictures(images: dict, summary_path) -> dict:
@@ -178,9 +193,24 @@ def build_layout(project, summary_path, title=None):
         y += 11.5
     y = b.heading(word("خريطة الغمر", "Inundation map"), y, 0)
     long_run = "chart_sections" in img
-    map_max = (78.0 if long_run else 112.0) - (11.5 if warn else 0.0) - 5.8 * max(len(s["meta"]) - 5, 0)
+    text = "\n".join("• " + t for t in s["read"])
+    size = 9
+    need = text_height(text, W - 2, size) + 8.5
+    if need > 70:                                             # much to say: smaller letters, so the map keeps its room
+        size = 8
+        need = text_height(text, W - 2, size) + 8.5
+    rest = 8 + need                                           # the legend and the figures' meaning
+    map_max = max(55.0, 285.0 - y - rest)
     map_h = map_max
-    if "map" in img and Path(img["map"]).exists():
+    drawn = None
+    try:
+        from . import report_map
+        drawn = report_map.add(b, project, Path(summary_path).parent, X0, y, W, map_max, en)
+    except Exception as e:                                    # the engine's plain picture is still there
+        print(f"report map: {e}")
+    if drawn:
+        s["legend"] = drawn
+    elif "map" in img and Path(img["map"]).exists():
         from qgis.PyQt.QtGui import QImage
         im = QImage(str(img["map"]))
         if not im.isNull():
@@ -193,19 +223,14 @@ def build_layout(project, summary_path, title=None):
         b.rect(x + lw - 5, y + 1.3, 4, 3.4, 0, col, line="#888888")
         b.label(txt, x, y, lw - 5.5, 6, 0, size=7.5, valign=Qt.AlignVCenter)
     y += 8
-    if long_run and Path(img["chart_sections"]).exists():
-        along = word("الغمر على طول النهر (كل قطاع 10 كم", "Along the river (10 km sections")
-        y = b.heading(along + (word("، البنفسجي لم يُرصد)", ", purple = not observed)") if warn else ")") + s.get("chart_flag", ""), y, 0)
-        b.picture(img["chart_sections"], X0, y, W, 38, 0)
-        y += 40
     y = b.heading(word("ماذا تعني الأرقام؟", "What the figures mean"), y, 0)
-    b.label("\n".join("• " + t for t in s["read"]), X0, y, W, 297 - y - 12, 0, size=9)
+    b.label(text, X0, y, W, 297 - y - 12, 0, size=size)
     b.label(f"{s['generated']}  |  Euphrates Inundation Monitor {s['engine_version']}", X0, 287, W, 5, 0, size=7, color=GREY, align=Qt.AlignLeft)
 
     # ------------------------------------------------ page 2
     y = 12.0
     y = b.heading(word("المساحات المغمورة حسب التاريخ ومقارنتها", "Inundated area by date") + s.get("chart_flag", ""), y, 1)
-    ch = 78.0
+    ch = 52.0 if long_run else 78.0
     if "chart_dates" in img and Path(img["chart_dates"]).exists():
         b.picture(img["chart_dates"], X0, y, W, ch, 1)
     y += ch + 1
@@ -219,6 +244,11 @@ def build_layout(project, summary_path, title=None):
     ref = f"{s['baseline_water_km2']:.2f}"
     b.label(word(f"مساحة مياه المرجع في المنطقة: {ref} كم²", f"Reference water area in the region: {ref} km²"), X0, y - 1, W, 5, 1, size=8, color=GREY)
     y += 6
+    if long_run and Path(img["chart_sections"]).exists():
+        along = word("الغمر على طول النهر (كل قطاع 10 كم", "Along the river (10 km sections")
+        y = b.heading(along + (word("، البنفسجي لم يُرصد)", ", purple = not observed)") if warn else ")") + s.get("chart_flag", ""), y, 1)
+        b.picture(img["chart_sections"], X0, y, W, 34, 1)
+        y += 36
     y = b.heading(word("الدقة وجودة النتيجة", "Accuracy and quality"), y, 1)
     y = b.grid(X0 + W, y, [118, 68], [[a, v] for a, v in s["accuracy_rows"]], 1, header=False, size=8)
     nh = 11 if len(s["accuracy_note"]) < 230 else 16             # the radar note is one line longer than the box held
