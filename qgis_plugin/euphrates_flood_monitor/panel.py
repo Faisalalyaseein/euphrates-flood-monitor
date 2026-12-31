@@ -663,6 +663,7 @@ class InundationPanel(QDockWidget):
 
     # ------------------------------------------------------------ dates
     def _week_changed(self, d):
+        self.d1.allow_today()                # otherwise a stale limit puts the end before the start
         self.d1.setDate(d.addDays(6))
         self._forget_check()
 

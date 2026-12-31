@@ -17,7 +17,7 @@ It measures **water extent only** (not depth or flow). The numbers are an estima
 
 **Everything is inside one plugin zip** (the analysis engine, the river line, the stored August water of the whole Iraqi river). There is nothing else to download or run.
 
-1. Download **`euphrates_flood_monitor-5.9.1.zip`** from the **[Releases](../../releases/latest)** page. Do not unzip it.
+1. Download **`euphrates_flood_monitor-5.9.2.zip`** from the **[Releases](../../releases/latest)** page. Do not unzip it.
 2. In QGIS: *Plugins > Manage and Install Plugins > **Install from ZIP***, choose the file, press **Install Plugin**.
 3. The tool is now in the **Plugins > Euphrates Inundation Monitor** menu (and in the Processing Toolbox under *Inundation monitoring*).
 
@@ -47,7 +47,7 @@ A stretch longer than 40 km is analysed in parts and merged into one report. The
 
 ## Guide and sample (Arabic)
 
-Written for version 5.9.1. The figures in the sample come from a short test run, not from a real event.
+Written for version 5.9.2. The figures in the sample come from a short test run, not from a real event.
 
 - [`docs/release/User_Guide_AR_v6.docx`](docs/release/User_Guide_AR_v6.docx): the user guide (install, the panel, review, report and dashboard, sharing, limits, problems and fixes).
 - [`docs/release/Diagram_Inputs_Processing_Outputs_AR.pdf`](docs/release/Diagram_Inputs_Processing_Outputs_AR.pdf): one page showing the inputs, the processing and the outputs.
@@ -88,7 +88,7 @@ The engine talks to the Planetary Computer with the Python standard library only
 صور بصرية (Sentinel-2) أو رادار (Sentinel-1) للأيام الغائمة. تحصل على تقرير عربي PDF، وداشبورد، وموقف للمدير بصفحة واحدة، وملف KML للفرق الميدانية، وخرائط A3 وA4.
 
 **التثبيت (دقيقتان، مرة واحدة):** كل شي داخل ملف واحد.
-1. من صفحة **Releases** نزّل `euphrates_flood_monitor-5.9.1.zip` (لا تفكّه).
+1. من صفحة **Releases** نزّل `euphrates_flood_monitor-5.9.2.zip` (لا تفكّه).
 2. من QGIS: Plugins ثم Manage and Install Plugins ثم **Install from ZIP**، اختر الملف ثم Install Plugin.
 3. أعد تشغيل QGIS إذا كانت نسخة قديمة مثبّتة.
 
@@ -99,4 +99,4 @@ The engine talks to the Planetary Computer with the Python standard library only
 **مشاركة النتيجة:** «صدّر النتيجة» يجمعها بملف مضغوط واحد (مع الصور إذا أردت)، و«افتح نتيجة مستلمة» يعرضها على حاسوب آخر بدون إعادة التحليل.
 
 **تنبيه:** النتائج تقدير من صور القمر الصناعي ولم يُتحقق منها ميدانياً. الرادار قد يقرأ الأرض الملساء ماءً. الأداة تقيس مساحة المياه السطحية فقط، لا العمق ولا التصريف.
-الدليل المرفق ([`docs/release/User_Guide_AR_v6.docx`](docs/release/User_Guide_AR_v6.docx)) يشرح الإصدار 5.9.1.
+الدليل المرفق ([`docs/release/User_Guide_AR_v6.docx`](docs/release/User_Guide_AR_v6.docx)) يشرح الإصدار 5.9.2.
